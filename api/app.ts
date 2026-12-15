@@ -46,8 +46,8 @@ export function createApp() {
   app.get('/api/streams/manifest', async (c) => {
     try {
       const MANIFEST_URLS = [
-        process.env.MANIFEST_URL_1 || ''
-      ].filter(Boolean);
+        process.env.MANIFEST_URL_1 || 'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D'
+      ];
       return c.json({ urls: MANIFEST_URLS, success: true });
     } catch (err) {
       console.error('Manifest error:', err);
@@ -58,8 +58,7 @@ export function createApp() {
   // Fetch TV channels catalog from Pengu - return as livestream channels
   app.get('/api/channels', async (c) => {
     try {
-      const baseUrl = process.env.MANIFEST_URL_1;
-      if (!baseUrl) return c.json({ error: 'Manifest URL not configured' }, 500);
+      const baseUrl = process.env.MANIFEST_URL_1 || 'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D';
       const cleanBase = baseUrl.replace('/manifest.json', '');
       // Pengu has a catalog endpoint for TV content
       const catalogUrl = `${cleanBase}/catalog/tv/unknown.json`;
@@ -129,12 +128,8 @@ export function createApp() {
       }
 
       const MANIFEST_URLS = [
-        process.env.MANIFEST_URL_1 || ''
-      ].filter(Boolean);
-      
-      if (MANIFEST_URLS.length === 0) {
-        return c.json({ error: 'Manifest URLs not configured' }, 500);
-      }
+        process.env.MANIFEST_URL_1 || 'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D'
+      ];
 
       // Try all APIs in parallel from backend with timeout
       const promises = MANIFEST_URLS.map(baseUrl => {
