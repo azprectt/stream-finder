@@ -101,22 +101,12 @@ async function findStreams(query: Query): Promise<Stream[] | null> {
     return streams.length > 0 ? streams : null;
   }
   
-  // Handle movies and series with Stremio API
+  // Handle movies and series through backend API (with deduplication and all 4 sources)
   try {
-    const baseUrls = MANIFEST_URLS.map(url => url.split('manifest.json')[0]);
-    for (const baseUrl of baseUrls) {
-      try {
-        const streamId = `${query.id}${query.season ? `:${query.season}:${query.episode || 1}` : ''}`;
-        const url = `${baseUrl}stream/${query.type}/${streamId}.json`;
-        const res = await fetch(url);
-        const data = await res.json();
-        if (data.streams?.length > 0) {
-          return data.streams;
-        }
-      } catch (e) {
-        // Try next source
-      }
-    }
+    const streamId = `${query.id}${query.season ? `:${query.season}:${query.episode || 1}` : ''}`;
+    const res = await fetch(`/api/streams/search?id=${query.id}&type=${query.type}${query.season ? `&season=${query.season}` : ''}${query.episode ? `&episode=${query.episode}` : ''}`);
+    const data = await res.json();
+    return data.streams && data.streams.length > 0 ? data.streams : null;
   } catch (err) {
     console.error('Stream search error:', err);
   }
@@ -882,7 +872,12 @@ export default function App() {
                 <button
                   key={idx}
                   onClick={() => {
-                    setSelectedStream({ title: channel.title, url: channel.url, externalUrl: channel.url });
+                    setSelectedStream({ 
+                      title: channel.title, 
+                      url: channel.url, 
+                      externalUrl: channel.url,
+                      isIframe: channel.url.includes('framextv') || channel.url.includes('pengu.uk/play')
+                    });
                     setPlayerOpen(true);
                   }}
                   style={{
@@ -1033,7 +1028,7 @@ export default function App() {
             </div>
           )}
           <div>
-            Search data from <strong>TMDB</strong>; not endorsed by TMDB.
+            Search data from TMDB; not endorsed by TMDB.
           </div>
         </footer>
       )}

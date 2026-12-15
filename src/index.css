@@ -27,7 +27,7 @@ header::after { /* light beam along the bottom edge */
   animation: beam 5s linear infinite;
 }
 h1 { font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -.02em; }
-h1 .icon { display: inline-block; margin-right: 8px; transition: transform .4s var(--ease); }
+h1 .icon { display: inline-block; margin-right: 12px; transition: transform .4s var(--ease); }
 h1:hover .icon { transform: rotate(-14deg) scale(1.2); }
 h1 .title {
   background: linear-gradient(90deg, #fff, var(--a), var(--b), #fff) 0 0 / 300% 100%;
@@ -209,14 +209,21 @@ input.shake { animation: shake .4s; }
 
 /* ===== Mobile fixes: keep at the very end of src/index.css ===== */
 @media (max-width: 640px) {
-  /* 1. TV button: the global 104px min-width made it cover the title */
-  header { padding-left: 70px !important; padding-right: 70px !important; }
+  /* Copy desktop header to mobile */
+  header { position: relative; padding: 44px 16px 36px; border-bottom: 1px solid var(--line); }
+
+  header > div:first-child { flex: 0 !important; text-align: left; }
+  h1 { font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -.02em; display: flex; align-items: center; justify-content: flex-start; margin: 0; text-align: left; gap: 1px; flex-wrap: nowrap; }
+  h1 .title { white-space: nowrap; }
+  h1 .icon { display: inline-block; margin-right: 1px; transition: transform .4s var(--ease); cursor: pointer; background: none; border: none; padding: 0; font-size: inherit; visibility: visible; margin-left: 60px; }
+  h1 button { display: inline-block; background: none; border: none; padding: 0; margin: 0; font-size: 20px; line-height: 1; height: auto; width: auto; }
+  header p { text-align: center; }
+  h1:hover .icon { transform: rotate(-14deg) scale(1.2); }
+  h1 .title { background: linear-gradient(90deg, #fff, var(--a), var(--b), #fff) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shine 8s linear infinite; }
   header > button {
     min-width: 36px; width: 36px; height: 36px;
     padding: 0 !important; left: 12px !important;
   }
-  h1 { font-size: clamp(1.4rem, 7vw, 2rem); }
-  h1 .icon { display: none; }
 
   /* 2. Results: poster | title | play, in one compact row */
   .result { flex-direction: row; align-items: center !important; padding: 12px; }
@@ -340,7 +347,6 @@ input.shake { animation: shake .4s; }
   border-top: 0 !important; padding-top: 0 !important; margin-top: 6px !important;
   text-align: center; color: var(--muted) !important;
 }
-#root > footer > div:last-child strong { color: var(--text); font-weight: 700; }
 
 /* Desktop: centered floating box, nothing stretching out to the sides */
 @media (min-width: 641px) {

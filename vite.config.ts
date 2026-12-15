@@ -7,8 +7,12 @@ export default defineConfig({
     react(),
     devServer({
       entry: 'api/dev.ts',
-      exclude: [/^(?!\/api).*/]
+      exclude: [/^(?!\/api)/]
     })
   ],
-  server: { host: true },
+  server: { 
+    host: true,
+    middlewareMode: false
+  },
+  root: '.',
 });

@@ -22,6 +22,7 @@ export function VideoPlayer({
     if (!url) return false;
     if (url.includes('framextv')) return true;
     if (url.includes('pengu.uk')) return true;
+    if (title?.toLowerCase().includes('live') || title?.toLowerCase().includes('tv')) return true;
     if (!url.startsWith('http')) return true; // Channel name
     return false;
   };
@@ -48,7 +49,8 @@ export function VideoPlayer({
         video.src = url;
       }
     } else {
-      video.src = url;
+      // Use backend proxy with caching and range request support
+      video.src = `/api/video?url=${encodeURIComponent(url)}`;
     }
   }, [url, useIframe]);
 
@@ -130,21 +132,21 @@ export function VideoPlayer({
           style={{ width: '100%', height: '100%' }}
         />
       )}
-      {useIframe && iframeUrl && (
+      {useIframe && (iframeUrl || url) && (
         <>
-          <button name="sandbox" onClick={handleSandboxToggle} style={{ position: 'absolute', top: '8px', right: '8px', zIndex: 11, padding: '6px 12px', background: 'rgba(0,0,0,0.7)', color: 'white', border: '1px solid rgba(255,255,255,0.3)', borderRadius: '4px', cursor: 'pointer' }}>SandBox</button>
+
           <iframe
             ref={iframeRef}
             name="framez"
             id="framez"
-            src={iframeUrl}
+            src={iframeUrl || url}
             width="100%"
             height="100%"
             frameBorder="0"
             allowFullScreen
-            allow="autoplay; encrypted-media"
+            allow="autoplay; encrypted-media; audio *"
             title={title || 'frameXTV Stream Player'}
-            sandbox="allow-forms allow-pointer-lock allow-same-origin allow-scripts allow-top-navigation"
+
             style={{ display: 'block' }}
           />
         </>
