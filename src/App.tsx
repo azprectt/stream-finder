@@ -60,10 +60,19 @@ interface TMDBResult {
 
 
 
-const MANIFEST_URLS = [
-  'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D/manifest.json',
-  'https://cncverse.dpdns.org/u/p_aea9adv2j73xlu/manifest.json'
-];
+// Manifest URLs are now fetched from the backend API
+let MANIFEST_URLS: string[] = [];
+
+// Fetch manifest URLs from backend on startup
+async function loadManifestUrls() {
+  try {
+    const res = await fetch('/api/streams/manifest');
+    const data = await res.json();
+    if (data.urls) MANIFEST_URLS = data.urls;
+  } catch (e) {
+    console.error('Failed to load manifest URLs:', e);
+  }
+}
 
 async function findStreams(query: Query): Promise<Stream[] | null> {
   // Handle anime with dedicated sources
@@ -164,13 +173,7 @@ async function findStreamsOld(query: Query): Promise<Stream[] | null> {
     endpoint = `/stream/series/${id}:${query.season}:${query.episode}.json`;
   }
 
-  // Direct API calls to streaming sources
-  const MANIFEST_URLS = [
-    'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D',
-    'https://cncverse.dpdns.org/u/p_aea9adv2j73xlu',
-    'https://st.111477.xyz/config/aHR0cHM6Ly9hLjExMTQ3Ny54eXov',
-    'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyIsImNhdGFsb2dzIjoiIn0'
-  ];
+  // Manifest URLs are fetched from backend API
   
   try {
     const promises = MANIFEST_URLS.map(url =>
