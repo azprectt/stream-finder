@@ -1033,7 +1033,7 @@ export default function App() {
             </div>
           )}
           <div>
-            Search data
+            Search data from <strong>TMDB</strong>; not endorsed by TMDB.
           </div>
         </footer>
       )}

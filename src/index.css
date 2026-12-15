@@ -340,6 +340,7 @@ input.shake { animation: shake .4s; }
   border-top: 0 !important; padding-top: 0 !important; margin-top: 6px !important;
   text-align: center; color: var(--muted) !important;
 }
+#root > footer > div:last-child strong { color: var(--text); font-weight: 700; }
 
 /* Desktop: centered floating box, nothing stretching out to the sides */
 @media (min-width: 641px) {
