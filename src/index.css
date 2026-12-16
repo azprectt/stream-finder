@@ -360,3 +360,23 @@ input.shake { animation: shake .4s; }
   }
   #root > footer::before { left: 24px; right: 24px; }
 }
+/* TMDB search: pin the bar to the bottom and keep results on screen */
+#root > footer {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  display: flex; flex-direction: column;
+}
+#root > footer > * { flex: none; }
+#root > footer > div:not(:last-child) {
+  order: -1;                               /* results open above the search field */
+  margin-bottom: 8px !important;
+  max-height: min(45vh, 320px) !important; max-height: min(45dvh, 320px) !important;
+  overflow-y: auto; -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--line);
+}
+#root > footer > div:not(:last-child) > button {
+  width: 100%; text-align: left; background: transparent;
+  border-bottom: 1px solid var(--line);
+}
+@media (min-width: 641px) {
+  #root > footer { bottom: 12px; }
+}

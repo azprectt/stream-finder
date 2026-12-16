@@ -475,6 +475,7 @@ export default function App() {
   const handleTmdbSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!tmdbQuery.trim()) return;
+    (document.activeElement as HTMLElement | null)?.blur(); // close the phone keyboard
 
     setTmdbLoading(true);
     try {
@@ -1001,6 +1002,7 @@ export default function App() {
             <input
               type="text"
               placeholder="Search TMDB..."
+              enterKeyHint="search"
               value={tmdbQuery}
               onChange={(e) => setTmdbQuery(e.target.value)}
             />
