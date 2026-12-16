@@ -508,6 +508,9 @@ export default function App() {
   const tmdbType = result.media_type === 'tv' ? 'tv' : 'movie';
   const res = await fetch(`/api/tmdb/details/${result.id}/${tmdbType}`);
   const details = await res.json();
+  console.log('TMDB response:', details);
+  console.log('IMDb ID:', details.imdb_id);
+  console.log('Current result:', result);
 
   if (details.imdb_id) {
     setImdbId(details.imdb_id);
