@@ -503,6 +503,8 @@ export default function App() {
     setTmdbQuery('');
     setTmdbResults([]);
     setIdValid('neutral');
+    // On phones, bring the search box to the top so the streams are on screen
+    if (window.innerWidth <= 640) formRef.current?.scrollIntoView({ block: 'start' });
     
     try {
   const tmdbType = result.media_type === 'tv' ? 'tv' : 'movie';
@@ -525,6 +527,7 @@ export default function App() {
   setImdbId(result.id.toString());
   setSubmitAfterIdUpdate(true);
 }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
