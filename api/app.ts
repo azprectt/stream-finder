@@ -166,37 +166,7 @@ export function createApp() {
         .filter(r => r.status === 'fulfilled')
         .map(r => r.value as unknown[])
         .flat();
-
-      // Add CinemaOS streams
-      try {
-        const tmdbId = await getImdbToTmdbId(id, type);
-        if (tmdbId) {
-          let cinemaosUrl = '';
-          if (type === 'movie') {
-            cinemaosUrl = `https://cinemaos.tech/player/${tmdbId}?theme=ffffff`;
-          } else if (type === 'series') {
-            cinemaosUrl = `https://cinemaos.tech/player/${tmdbId}/${season}/${episode}?theme=ffffff`;
-          }
-          
-          if (cinemaosUrl) {
-            const cinemaosStream = {
-              name: '🎬 CinemaOS',
-              title: '🎬 CinemaOS',
-              url: cinemaosUrl,
-              isIframe: true,
-              quality: 'HD',
-              description: 'CinemaOS - Alternative player source'
-            };
-            allStreams.push(cinemaosStream);
-            console.log('Added CinemaOS stream for TMDB ID:', tmdbId);
-          }
-        } else {
-          console.log('Could not convert IMDb to TMDB ID for CinemaOS');
-        }
-      } catch (err) {
-        console.error('CinemaOS integration error:', err);
-      }
-
+      
       // For live TV, keep all streams including sports/channels
       // For movies, filter out sports/channels
       if (type === 'movie') {
