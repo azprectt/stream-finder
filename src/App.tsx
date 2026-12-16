@@ -225,9 +225,16 @@ export default function App() {
   const [tmdbQuery, setTmdbQuery] = useState('');
   const [tmdbResults, setTmdbResults] = useState<any[]>([]);
   const [tmdbLoading, setTmdbLoading] = useState(false);
+  const [submitAfterIdUpdate, setSubmitAfterIdUpdate] = useState(false);
 
   const formRef = useRef<HTMLFormElement>(null);
   const idInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+  if (!submitAfterIdUpdate) return;
+
+  setSubmitAfterIdUpdate(false);
+  formRef.current?.requestSubmit();
+}, [imdbId, submitAfterIdUpdate]);
 
   const KEY = 'streamFinderRecent';
 
@@ -498,22 +505,23 @@ export default function App() {
     setIdValid('neutral');
     
     try {
-      const tmdbType = result.media_type === 'tv' ? 'tv' : 'movie';
-      const res = await fetch(`/api/tmdb/details/${result.id}/${tmdbType}`);
-      const details = await res.json();
-      if (details.imdb_id) {
-        setImdbId(details.imdb_id);
-        setTimeout(() => formRef.current?.requestSubmit(), 0);
-      } else {
-        setImdbId(result.id.toString());
-        setTimeout(() => formRef.current?.requestSubmit(), 0);
-      }
-    } catch (err) {
-      console.error('Failed to fetch IMDb ID:', err);
-      setImdbId(result.id.toString());
-      setTimeout(() => formRef.current?.requestSubmit(), 0);
-    }
-  };
+  const tmdbType = result.media_type === 'tv' ? 'tv' : 'movie';
+  const res = await fetch(`/api/tmdb/details/${result.id}/${tmdbType}`);
+  const details = await res.json();
+
+  if (details.imdb_id) {
+    setImdbId(details.imdb_id);
+  } else {
+    setImdbId(result.id.toString());
+  }
+
+  setSubmitAfterIdUpdate(true);
+
+} catch (err) {
+  console.error('Failed to fetch IMDb ID:', err);
+  setImdbId(result.id.toString());
+  setSubmitAfterIdUpdate(true);
+}
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
