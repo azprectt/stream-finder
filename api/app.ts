@@ -184,7 +184,7 @@ export function createApp() {
         // Skip torrents and magnet links
         if (url.includes('torrent') || url.includes('magnet')) return false;
         // Prioritize iframe-based sources (work without CORS issues)
-        if (url.includes('framextv') || url.includes('pengu.uk/play') || url.includes('cinemaos.tech')) return true;
+        if (url.includes('framextv') || url.includes('pengu.uk/play')) return true;
         // Allow m3u8 and mp4 (including from MovieBox/hakunaymatata)
         if (url.includes('.m3u8') || url.includes('.mp4')) {
           return true;
@@ -230,7 +230,19 @@ export function createApp() {
         return 0;
       });
       
-      return c.json({ streams: sorted, success: true });
+      const movieEmbedUrl = type === 'series'
+  ? `https://vidup.to/tv/${encodeURIComponent(id)}/${season}/${episode}?autoPlay=true`
+  : `https://vidup.to/movie/${encodeURIComponent(id)}?autoPlay=true`;
+
+const movieEmbed = {
+  title: 'Movie Embed',
+  name: 'Movie Embed',
+  url: movieEmbedUrl,
+  isIframe: true,
+  type: 'iframe'
+};
+
+return c.json({ streams: [movieEmbed, ...sorted], success: true });
     } catch (err) {
       console.error('Stream search error:', err);
       return c.json({ error: 'Failed to search streams', streams: [] }, 500);
