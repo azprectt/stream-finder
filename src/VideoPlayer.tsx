@@ -10,29 +10,90 @@ interface VideoPlayerProps {
 
 export type PlayerMode = 'iframe' | 'video';
 
-const DIRECT_MEDIA = /\.(m3u8|mp4|webm|mkv)(?:[?#]|$)/i;
+/** What /api/resolve reports about a URL after following its redirects. */
+export interface ResolveInfo {
+  finalUrl: string;
+  status: number;
+  contentType: string;
+  isAttachment: boolean;
+}
+
+export interface Playback {
+  mode: PlayerMode;
+  src: string;
+  /** true: give src straight to <video>/hls.js. false: use the /api/video proxy (plain files only). */
+  direct: boolean;
+  hls: boolean;
+  contentType?: string;
+}
+
+const MEDIA_EXT = /\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|flac|mp3|m4a|aac|ogg|oga|opus|wav)(?:[?#]|$)/i;
+const HLS_TYPES = [
+  'application/vnd.apple.mpegurl',
+  'application/x-mpegurl',
+  'audio/mpegurl',
+  'audio/x-mpegurl'
+];
+const PENGU_HOST = /^https?:\/\/([^/?#]*\.)?pengu\.uk(?:[/:?#]|$)/i;
 
 export const isHlsUrl = (url: string) => /\.m3u8(?:[?#]|$)/i.test(url);
 
 /**
- * Decide how to play a URL. Based only on the URL and the explicit isIframe flag.
+ * First guess at how to play a URL. Based only on the URL and the explicit isIframe flag.
  * Titles are never used ("HDTV", "Alive", "Delivery" etc. must not change the player).
  */
 export function getPlayerMode(url?: string, isIframeFlag?: boolean): PlayerMode {
   if (!url) return 'video';
-  if (DIRECT_MEDIA.test(url)) return 'video';
+  if (MEDIA_EXT.test(url)) return 'video';
   if (isIframeFlag) return 'iframe';
   if (!/^https?:\/\//i.test(url)) return 'iframe';
-  if (url.includes('framextv') || url.includes('pengu.uk')) return 'iframe';
+  if (url.includes('pengu.uk')) return 'iframe';
   return 'video';
 }
 
 export function getIframeSrc(url?: string): string | null {
-  if (!url) return null;
-  if (!/^https?:\/\//i.test(url)) {
-    return `https://framextv.fun/embed/${encodeURIComponent(url)}?autoplay=1&muted=0`;
+  return url && /^https?:\/\//i.test(url) ? url : null; // bare channel names are no longer supported
+}
+
+/** Pengu play links can be web pages (iframe) or redirect to a media file (must NOT be iframed). */
+export function needsResolve(url: string | undefined, isIframeFlag?: boolean): boolean {
+  return !!url && getPlayerMode(url, isIframeFlag) === 'iframe' && PENGU_HOST.test(url);
+}
+
+/** Turn what the server found at the end of the redirects into a player choice. */
+export function classifyResolved(originalUrl: string, info: ResolveInfo): Playback {
+  const iframe: Playback = { mode: 'iframe', src: originalUrl, direct: false, hls: false };
+  const ct = (info.contentType || '').split(';')[0].trim().toLowerCase();
+
+  if (info.status >= 400) return iframe; // let the embed show its own error page
+
+  if (isHlsUrl(info.finalUrl) || HLS_TYPES.includes(ct)) {
+    return { mode: 'video', src: info.finalUrl, direct: true, hls: true, contentType: ct };
   }
-  return url;
+
+  // A normal web page: embed it. (An HTML attachment is still a download, so not this branch.)
+  if ((ct.startsWith('text/html') || ct === 'application/xhtml+xml') && !info.isAttachment) {
+    return iframe;
+  }
+
+  const isMediaType =
+    ct.startsWith('video/') ||
+    ct.startsWith('audio/') ||
+    ct === 'application/octet-stream' ||
+    ct === 'binary/octet-stream' ||
+    ct === 'application/x-matroska';
+
+  if (info.isAttachment || isMediaType || MEDIA_EXT.test(info.finalUrl)) {
+    return {
+      mode: 'video',
+      src: info.finalUrl,
+      direct: info.finalUrl.startsWith('https://'), // http:// would be blocked as mixed content
+      hls: false,
+      contentType: ct
+    };
+  }
+
+  return iframe;
 }
 
 const MAX_NETWORK_RETRIES = 3;
@@ -46,9 +107,42 @@ export function VideoPlayer({
   const videoRef = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [resolved, setResolved] = useState<{ url: string; playback: Playback } | null>(null);
 
-  const mode = useMemo(() => getPlayerMode(url, isIframeFlag), [url, isIframeFlag]);
-  const iframeSrc = mode === 'iframe' ? getIframeSrc(url) : null;
+  const mustResolve = needsResolve(url, isIframeFlag);
+
+  const playback = useMemo<Playback | null>(() => {
+    if (!url) return null;
+    if (mustResolve) return resolved?.url === url ? resolved.playback : null; // null = still checking
+    if (getPlayerMode(url, isIframeFlag) === 'iframe') {
+      const iframeSrc = getIframeSrc(url);
+      return iframeSrc ? { mode: 'iframe', src: iframeSrc, direct: false, hls: false } : null;
+    }
+    return { mode: 'video', src: url, direct: false, hls: isHlsUrl(url) };
+  }, [url, isIframeFlag, mustResolve, resolved]);
+
+  const mode = playback?.mode;
+  const src = playback?.src;
+  const direct = playback?.direct ?? false;
+  const hlsMode = playback?.hls ?? false;
+  const contentType = playback?.contentType;
+
+  // Ask the server what a Pengu URL serves before deciding between iframe and <video>
+  useEffect(() => {
+    if (!url || !mustResolve) return;
+    const controller = new AbortController();
+
+    fetch(`/api/resolve?url=${encodeURIComponent(url)}`, { signal: controller.signal })
+      .then(r => (r.ok ? (r.json() as Promise<ResolveInfo>) : Promise.reject(new Error(`resolve ${r.status}`))))
+      .then(info => setResolved({ url, playback: classifyResolved(url, info) }))
+      .catch(err => {
+        if (err?.name === 'AbortError') return;
+        console.warn('Could not resolve stream, falling back to iframe:', err);
+        setResolved({ url, playback: { mode: 'iframe', src: url, direct: false, hls: false } });
+      });
+
+    return () => controller.abort();
+  }, [url, mustResolve]);
 
   // Clear any previous error when the stream changes
   useEffect(() => {
@@ -57,7 +151,7 @@ export function VideoPlayer({
 
   // <video> / HLS playback
   useEffect(() => {
-    if (mode !== 'video' || !url) return;
+    if (mode !== 'video' || !src) return;
     const video = videoRef.current;
     if (!video) return;
 
@@ -76,7 +170,11 @@ export function VideoPlayer({
     };
 
     const onVideoError = () => {
-      setError('This stream could not be loaded.');
+      if (contentType && !video.canPlayType(contentType)) {
+        setError(`Your browser can't play this file type (${contentType}).`);
+      } else {
+        setError('This stream could not be loaded.');
+      }
     };
     video.addEventListener('error', onVideoError);
 
@@ -88,7 +186,7 @@ export function VideoPlayer({
       setError(message);
     };
 
-    if (isHlsUrl(url)) {
+    if (hlsMode) {
       if (HLS.isSupported()) {
         hls = new HLS();
         hls.on(HLS.Events.MANIFEST_PARSED, tryPlay);
@@ -115,17 +213,18 @@ export function VideoPlayer({
               failHls('This stream could not be played.');
           }
         });
-        hls.loadSource(url);
+        hls.loadSource(src);
         hls.attachMedia(video);
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = url; // Safari native HLS
+        video.src = src; // Safari native HLS
         tryPlay();
       } else {
         setError('This browser cannot play HLS streams.');
       }
     } else {
-      // Backend proxy with caching and range request support
-      video.src = `/api/video?url=${encodeURIComponent(url)}`;
+      // Resolved https files play straight from their CDN (range requests work natively).
+      // Anything else goes through the backend proxy.
+      video.src = direct ? src : `/api/video?url=${encodeURIComponent(src)}`;
       tryPlay();
     }
 
@@ -139,7 +238,7 @@ export function VideoPlayer({
       video.removeAttribute('src');
       video.load(); // release the previous source
     };
-  }, [url, mode, retryKey]);
+  }, [mode, src, direct, hlsMode, contentType, retryKey]);
 
   // Listen for player events from anisrc.ru
   useEffect(() => {
@@ -176,28 +275,27 @@ export function VideoPlayer({
       border: '1px solid var(--line)'
     }}>
       {/* No stream selected */}
-      {!url && (
-        <div style={centered}>No stream selected</div>
-      )}
+      {!url && <div style={centered}>No stream selected</div>}
 
-      {/* <video> / HLS */}
-      {url && mode === 'video' && (
+      {/* Waiting for /api/resolve (Pengu links), or a URL we can't play */}
+      {url && !playback && <div style={centered}>{mustResolve ? 'Checking stream…' : 'Unsupported stream URL'}</div>}
+
+      {/* <video> / HLS. No crossOrigin attribute: direct CDN files usually lack CORS headers. */}
+      {playback?.mode === 'video' && (
         <video
           ref={videoRef}
           controls
           autoPlay
           playsInline
-          crossOrigin="anonymous"
           style={{ width: '100%', height: '100%' }}
         />
       )}
 
-      {/* iframe: only ever rendered when we actually have a src, so the
-          "Unable to load player" message can never appear beside it */}
-      {url && mode === 'iframe' && iframeSrc && (
+      {/* iframe: only rendered when there is a src, so "Unable to load player" can't appear beside it */}
+      {playback?.mode === 'iframe' && (
         <iframe
-          key={iframeSrc}
-          src={iframeSrc}
+          key={playback.src}
+          src={playback.src}
           width="100%"
           height="100%"
           frameBorder="0"
@@ -209,7 +307,7 @@ export function VideoPlayer({
       )}
 
       {/* Playback error overlay (video/HLS only) */}
-      {mode === 'video' && error && (
+      {playback?.mode === 'video' && error && (
         <div style={{ ...centered, position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)', flexDirection: 'column', gap: '12px', textAlign: 'center', padding: '16px' }}>
           <div>{error}</div>
           <div style={{ display: 'flex', gap: '8px' }}>
@@ -219,9 +317,9 @@ export function VideoPlayer({
             >
               Retry
             </button>
-            {url && /^https?:\/\//i.test(url) && (
-              <a href={url} target="_blank" rel="noopener noreferrer" style={{ ...overlayButton, textDecoration: 'none' }}>
-                Open in new tab
+            {/^https?:\/\//i.test(playback.src) && (
+              <a href={playback.src} target="_blank" rel="noopener noreferrer" style={{ ...overlayButton, textDecoration: 'none' }}>
+                Open / download
               </a>
             )}
           </div>
