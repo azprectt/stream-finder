@@ -121,7 +121,10 @@ export function createApp() {
       if (!id) {
         return c.json({ error: 'Missing id parameter' }, 400);
       }
-
+      const tmdbId = /^\d+$/.test(id)
+      ? id
+      : await getImdbToTmdbId(id, type);
+      
       let endpoint = `/stream/movie/${id}.json`;
       if (type === 'series') {
         endpoint = `/stream/series/${id}:${season}:${episode}.json`;
@@ -230,19 +233,60 @@ export function createApp() {
         return 0;
       });
       
-      const movieEmbedUrl = type === 'series'
-  ? `https://vidup.to/tv/${encodeURIComponent(id)}/${season}/${episode}?autoPlay=true`
-  : `https://vidup.to/movie/${encodeURIComponent(id)}?autoPlay=true`;
+      const providerStreams = tmdbId
+  ? type === 'series'
+    ? [
+        {
+          title: 'FlaxMovies',
+          name: 'FlaxMovies',
+          url: `https://flaxmovies.xyz/embed/tv/${tmdbId}/${season}/${episode}`,
+          isIframe: true,
+          type: 'iframe'
+        },
+        {
+          title: 'VidCine',
+          name: 'VidCine',
+          url: `https://player.vidcine.net/embed/tv/${tmdbId}/${season}/${episode}`,
+          isIframe: true,
+          type: 'iframe'
+        },
+        {
+          title: 'Vidrift',
+          name: 'Vidrift',
+          url: `https://embed.vidrift.net/embed/tv/${tmdbId}/${season}/${episode}`,
+          isIframe: true,
+          type: 'iframe'
+        }
+      ]
+    : [
+        {
+          title: 'FlaxMovies',
+          name: 'FlaxMovies',
+          url: `https://flaxmovies.xyz/embed/movie/${tmdbId}`,
+          isIframe: true,
+          type: 'iframe'
+        },
+        {
+          title: 'VidCine',
+          name: 'VidCine',
+          url: `https://player.vidcine.net/embed/movie/${tmdbId}`,
+          isIframe: true,
+          type: 'iframe'
+        },
+        {
+          title: 'Vidrift',
+          name: 'Vidrift',
+          url: `https://embed.vidrift.net/embed/movie/${tmdbId}`,
+          isIframe: true,
+          type: 'iframe'
+        }
+      ]
+  : [];
 
-const movieEmbed = {
-  title: 'Movie Embed',
-  name: 'Movie Embed',
-  url: movieEmbedUrl,
-  isIframe: true,
-  type: 'iframe'
-};
-
-return c.json({ streams: [movieEmbed, ...sorted], success: true });
+return c.json({
+  streams: [...providerStreams, ...sorted],
+  success: true
+});
     } catch (err) {
       console.error('Stream search error:', err);
       return c.json({ error: 'Failed to search streams', streams: [] }, 500);
