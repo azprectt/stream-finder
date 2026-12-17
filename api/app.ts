@@ -254,13 +254,6 @@ export function createApp() {
           url: `https://player.vidcine.net/embed/tv/${tmdbId}/${season}/${episode}`,
           isIframe: true,
           type: 'iframe'
-        },
-        {
-          title: 'Vidrift',
-          name: 'Vidrift',
-          url: `https://embed.vidrift.net/embed/tv/${tmdbId}/${season}/${episode}`,
-          isIframe: true,
-          type: 'iframe'
         }
       ]
     : [
@@ -275,13 +268,6 @@ export function createApp() {
           title: 'VidCine',
           name: 'VidCine',
           url: `https://player.vidcine.net/embed/movie/${tmdbId}`,
-          isIframe: true,
-          type: 'iframe'
-        },
-        {
-          title: 'Vidrift',
-          name: 'Vidrift',
-          url: `https://embed.vidrift.net/embed/movie/${tmdbId}`,
           isIframe: true,
           type: 'iframe'
         }
