@@ -1,4 +1,9 @@
 import { Hono } from 'hono';
+import { resolveMedia, ResolveError } from './resolve';
+import { tvCatalogIds, metasToChannels, pickStream, isBlockedUrl } from './pengu';
+
+// Fallback when MANIFEST_URL_1 is not set. Rotate the token and set MANIFEST_URL_1 in Netlify, then delete this.
+const DEFAULT_PENGU_BASE = 'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D';
 
 interface StreamResponse {
   success: boolean;
@@ -11,23 +16,52 @@ export function createApp() {
 
 
 
-  // Live TV channels endpoint - query Pengu for all TV streams
+  // Pengu base URL (the auth token lives in it, so it never leaves the server)
+  const penguBase = () =>
+    (process.env.MANIFEST_URL_1 || DEFAULT_PENGU_BASE).replace(/\/manifest\.json$/, '').replace(/\/+$/, '');
+
+  // Pengu live channels: manifest -> TV catalogs -> channel list (streams are looked up on click)
   app.get('/api/tv/channels', async (c) => {
     try {
-      const penguUrl = 'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D';
-      const res = await fetch(`${penguUrl}/stream/tv/live.json`);
-      if (!res.ok) return c.json({ channels: [], success: false }, 200);
-      
-      const data = await res.json();
-      const channels = (data.streams || []).map((s: any) => ({
-        title: s.title || s.name || 'Live Channel',
-        url: s.url || s.externalUrl,
-        source: 'PenguPlay'
-      }));
+      const base = penguBase();
+      const manifestRes = await fetch(`${base}/manifest.json`, { signal: AbortSignal.timeout(10000) });
+      if (!manifestRes.ok) return c.json({ channels: [], success: false });
+
+      const catalogIds = tvCatalogIds(await manifestRes.json());
+      const catalogs = await Promise.all(
+        catalogIds.map((id) =>
+          fetch(`${base}/catalog/tv/${encodeURIComponent(id)}.json`, { signal: AbortSignal.timeout(10000) })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+        )
+      );
+
+      const seen = new Set<string>();
+      const channels = catalogs
+        .flatMap((data) => metasToChannels(data))
+        .filter((ch) => !seen.has(ch.id) && !!seen.add(ch.id));
       return c.json({ channels, success: true });
     } catch (err) {
       console.error('TV channels error:', err);
       return c.json({ channels: [], success: false });
+    }
+  });
+
+  // Playable stream for one Pengu live channel
+  app.get('/api/tv/stream', async (c) => {
+    const id = c.req.query('id');
+    if (!id || !/^[^\s/?#\\]{1,200}$/.test(id)) return c.json({ error: 'Invalid channel id' }, 400);
+    try {
+      const res = await fetch(`${penguBase()}/stream/tv/${encodeURIComponent(id)}.json`, {
+        signal: AbortSignal.timeout(15000)
+      });
+      if (!res.ok) return c.json({ error: 'No stream for that channel' }, 404);
+      const stream = pickStream(await res.json());
+      if (!stream) return c.json({ error: 'No playable stream for that channel' }, 404);
+      return c.json({ ...stream, success: true });
+    } catch (err) {
+      console.error('TV stream error:', err);
+      return c.json({ error: 'Failed to load channel' }, 502);
     }
   });
 
@@ -46,43 +80,12 @@ export function createApp() {
   app.get('/api/streams/manifest', async (c) => {
     try {
       const MANIFEST_URLS = [
-        process.env.MANIFEST_URL_1 || 'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D'
+        process.env.MANIFEST_URL_1 || DEFAULT_PENGU_BASE
       ];
       return c.json({ urls: MANIFEST_URLS, success: true });
     } catch (err) {
       console.error('Manifest error:', err);
       return c.json({ error: 'Failed to load streams' }, 500);
-    }
-  });
-
-  // Fetch TV channels catalog from Pengu - return as livestream channels
-  app.get('/api/channels', async (c) => {
-    try {
-      const baseUrl = process.env.MANIFEST_URL_1 || 'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D';
-      const cleanBase = baseUrl.replace('/manifest.json', '');
-      // Pengu has a catalog endpoint for TV content
-      const catalogUrl = `${cleanBase}/catalog/tv/unknown.json`;
-      
-      const res = await fetch(catalogUrl, { signal: AbortSignal.timeout(10000) });
-      if (!res.ok) {
-        console.log('Pengu catalog fetch failed:', res.status);
-        return c.json({ channels: [] });
-      }
-      
-      const data = await res.json();
-      // Convert catalog metas to channel format
-      const channels = (data.metas || []).map((meta: any) => ({
-        title: meta.name || meta.title || 'Channel',
-        // Construct a Pengu stream URL for this TV content
-        url: `${cleanBase}/stream/tv/${meta.id}.json`,
-        id: meta.id,
-        type: 'tv'
-      }));
-      
-      return c.json({ channels });
-    } catch (err) {
-      console.error('Error fetching channels:', err);
-      return c.json({ channels: [] });
     }
   });
 
@@ -131,7 +134,7 @@ export function createApp() {
       }
 
       const MANIFEST_URLS = [
-        process.env.MANIFEST_URL_1 || 'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D'
+        process.env.MANIFEST_URL_1 || DEFAULT_PENGU_BASE
       ];
 
       // Try all APIs in parallel from backend with timeout
@@ -184,10 +187,12 @@ export function createApp() {
       const viableStreams = allStreams.filter(stream => {
         const url = stream.url || stream.externalUrl || '';
         const title = (stream.title || stream.name || '').toLowerCase();
+        // FrameXTV is no longer supported
+        if (isBlockedUrl(url)) return false;
         // Skip torrents and magnet links
         if (url.includes('torrent') || url.includes('magnet')) return false;
         // Prioritize iframe-based sources (work without CORS issues)
-        if (url.includes('framextv') || url.includes('pengu.uk/play')) return true;
+        if (url.includes('pengu.uk/play')) return true;
         // Allow m3u8 and mp4 (including from MovieBox/hakunaymatata)
         if (url.includes('.m3u8') || url.includes('.mp4')) {
           return true;
@@ -380,6 +385,23 @@ return c.json({
     }
   });
 
+
+  // Tell the player what a Pengu URL really serves (HTML page, video file, HLS, audio/download)
+  app.get('/api/resolve', async (c) => {
+    const url = c.req.query('url');
+    if (!url) return c.json({ error: 'url required' }, 400);
+    try {
+      const info = await resolveMedia(url);
+      c.header('Cache-Control', 'private, max-age=60');
+      return c.json(info);
+    } catch (err) {
+      if (err instanceof ResolveError) {
+        return c.json({ error: err.message }, err.status as 400 | 403 | 502);
+      }
+      console.error('Resolve error:', err);
+      return c.json({ error: 'Could not resolve URL' }, 502);
+    }
+  });
 
   // Video proxy with range request support
   const videoCache = new Map<string, { data: ArrayBuffer; ts: number }>();
