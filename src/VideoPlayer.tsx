@@ -145,7 +145,6 @@ export function VideoPlayer({
   frameBorder="0"
   allowFullScreen
   allow="autoplay; encrypted-media; audio *; fullscreen; picture-in-picture"
-  sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
   title={title || 'Movie Embed Player'}
   style={{ display: 'block' }}
 />
