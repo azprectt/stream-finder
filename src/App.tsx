@@ -44,6 +44,8 @@ interface LiveChannel {
   title: string;
   url: string;
   image?: string;
+  id?: string;
+  source?: 'pengu';
 }
 
 interface TMDBResult {
@@ -221,6 +223,7 @@ export default function App() {
   const [selectedStream, setSelectedStream] = useState<Stream | null>(null);
   const [playerOpen, setPlayerOpen] = useState(false);
   const [tvSearchQuery, setTvSearchQuery] = useState('');
+  const [tvError, setTvError] = useState('');
   const [isPPV, setIsPPV] = useState(false);
   const [tmdbQuery, setTmdbQuery] = useState('');
   const [tmdbResults, setTmdbResults] = useState<any[]>([]);
@@ -280,51 +283,20 @@ export default function App() {
         console.error('Failed to fetch GitHub IPTV:', err);
       }
       
-      // Add comprehensive penguplay live sports channels
-      const penguLiveChannels: LiveChannel[] = [
-        { title: '⚽ 433', url: 'https://framextv.fun/embed/433' },
-        { title: '⚽ Bundesliga', url: 'https://framextv.fun/embed/bundesliga' },
-        { title: '⚽ Champions League', url: 'https://framextv.fun/embed/champions-league' },
-        { title: '⚽ Copa del Rey', url: 'https://framextv.fun/embed/copa-del-rey' },
-        { title: '⚽ Coppa Italia', url: 'https://framextv.fun/embed/coppa-italia' },
-        { title: '⚽ Coupe de France', url: 'https://framextv.fun/embed/coupe-de-france' },
-        { title: '⚽ DFB Pokal', url: 'https://framextv.fun/embed/dfb-pokal' },
-        { title: '⚽ EFL Championship', url: 'https://framextv.fun/embed/efl-championship' },
-        { title: '⚽ Europa League', url: 'https://framextv.fun/embed/europa-league' },
-        { title: '⚽ FA Cup', url: 'https://framextv.fun/embed/fa-cup' },
-        { title: '⚽ La Liga', url: 'https://framextv.fun/embed/laliga' },
-        { title: '⚽ League Cup', url: 'https://framextv.fun/embed/league-cup' },
-        { title: '⚽ Ligue 1', url: 'https://framextv.fun/embed/ligue1' },
-        { title: '⚽ Ligue 2', url: 'https://framextv.fun/embed/ligue2' },
-        { title: '⚽ MLS', url: 'https://framextv.fun/embed/mls' },
-        { title: '⚽ Premier League', url: 'https://framextv.fun/embed/premier-league' },
-        { title: '⚽ Serie A', url: 'https://framextv.fun/embed/seriea' },
-        { title: '⚽ Serie B', url: 'https://framextv.fun/embed/serieb' },
-        { title: '⚽ Super Cup', url: 'https://framextv.fun/embed/super-cup' },
-        { title: '⚾ MLB', url: 'https://framextv.fun/embed/mlb' },
-        { title: '🏀 College Basketball', url: 'https://framextv.fun/embed/cbb' },
-        { title: '🏀 NBA', url: 'https://framextv.fun/embed/nba' },
-        { title: '🏈 College Football', url: 'https://framextv.fun/embed/cfb' },
-        { title: '🏈 NFL', url: 'https://framextv.fun/embed/nfl' },
-        { title: '🏈 UFC/MMA', url: 'https://framextv.fun/embed/ufc' },
-        { title: '🏒 Hockey', url: 'https://framextv.fun/embed/hockey' },
-        { title: '🏒 NHL', url: 'https://framextv.fun/embed/nhl' },
-        { title: '🏌️ Golf', url: 'https://framextv.fun/embed/golf' },
-        { title: '🏌️ PGA Tour', url: 'https://framextv.fun/embed/pga' },
-        { title: '🎾 Tennis', url: 'https://framextv.fun/embed/tennis' },
-        { title: '🎾 US Open', url: 'https://framextv.fun/embed/us-open' },
-        { title: '🎾 Wimbledon', url: 'https://framextv.fun/embed/wimbledon' },
-        { title: '🏐 Volleyball', url: 'https://framextv.fun/embed/volleyball' },
-        { title: '🏈 XFL', url: 'https://framextv.fun/embed/xfl' },
-        { title: '🥎 Softball', url: 'https://framextv.fun/embed/softball' },
-        { title: '🥊 Boxing', url: 'https://framextv.fun/embed/boxing' },
-        { title: '🏌️ DP World Tour', url: 'https://framextv.fun/embed/dp-world-tour' },
-        { title: '📺 Pengu TV Sports', url: 'https://framextv.fun/embed/pengu-sports' },
-        { title: '🏏 Cricket', url: 'https://framextv.fun/embed/cricket' },
-        { title: '🏈 Rugby', url: 'https://framextv.fun/embed/rugby' },
-        { title: '🎯 Darts', url: 'https://framextv.fun/embed/darts' },
-        { title: '🎱 Snooker', url: 'https://framextv.fun/embed/snooker' },
-      ];
+      // Pengu live channels (fetched through the backend so the token stays server-side)
+      let penguLiveChannels: LiveChannel[] = [];
+      try {
+        const penguRes = await fetch('/api/tv/channels');
+        const penguData = await penguRes.json();
+        penguLiveChannels = (penguData.channels || []).map((ch: { id: string; title: string }) => ({
+          title: ch.title,
+          url: `pengu-tv:${ch.id}`, // placeholder key; the real stream is looked up when clicked
+          id: ch.id,
+          source: 'pengu' as const
+        }));
+      } catch (err) {
+        console.error('Failed to fetch Pengu channels:', err);
+      }
       
       // Fetch from iptv-org/iptv
       let iptvOrgChannels: LiveChannel[] = [];
@@ -581,40 +553,6 @@ export default function App() {
     }
   };
 
-  // Listen to frameXTV player events for state tracking
-  useEffect(() => {
-    const handlePlayerMessage = (event: MessageEvent) => {
-      const data = event.data;
-      if (!data?.event?.startsWith('frameXTV:')) return;
-
-      switch (data.event) {
-        case 'frameXTV:ready':
-          console.log('Player ready:', data.title, data.mediaType, data.id);
-          break;
-        case 'frameXTV:progress':
-          // Save progress to localStorage
-          try {
-            localStorage.setItem(
-              `progress:${data.mediaType}:${data.id}`,
-              JSON.stringify(data)
-            );
-          } catch {}
-          break;
-        case 'frameXTV:episodechange':
-          console.log(`Switched to S${data.season}E${data.episode}`);
-          break;
-        case 'frameXTV:play':
-        case 'frameXTV:pause':
-        case 'frameXTV:ended':
-          console.log(data.event, data.currentTime, '/', data.duration);
-          break;
-      }
-    };
-
-    window.addEventListener('message', handlePlayerMessage);
-    return () => window.removeEventListener('message', handlePlayerMessage);
-  }, []);
-
   const playStream = (stream: Stream) => {
     setSelectedStream(stream);
     setPlayerOpen(true);
@@ -759,7 +697,7 @@ export default function App() {
             <VideoPlayer
               url={selectedStream.url || selectedStream.externalUrl}
               title={selectedStream.title || selectedStream.name}
-              isLive={selectedStream.url?.includes('framextv') || liveChannels.some(ch => ch.url === selectedStream.url)}
+              isLive={liveChannels.some(ch => ch.url === selectedStream.url)}
               isIframe={selectedStream.isIframe}
             />
             </div>
@@ -875,6 +813,7 @@ export default function App() {
                     boxSizing: 'border-box'
                   }}
                 />
+                {tvError && <p style={{ color: 'var(--error)', textAlign: 'center', margin: '0 0 12px' }}>{tvError}</p>}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '12px' }}>
                   {liveChannels
                     .filter((channel, idx, arr) => {
@@ -886,12 +825,31 @@ export default function App() {
                     .map((channel, idx) => (
                 <button
                   key={idx}
-                  onClick={() => {
-                    setSelectedStream({ 
-                      title: channel.title, 
-                      url: channel.url, 
+                  onClick={async () => {
+                    setTvError('');
+                    if (channel.source === 'pengu' && channel.id) {
+                      try {
+                        const res = await fetch(`/api/tv/stream?id=${encodeURIComponent(channel.id)}`);
+                        const data = await res.json();
+                        if (!res.ok || !data.url) throw new Error(data.error || 'No stream');
+                        setSelectedStream({
+                          title: channel.title,
+                          url: data.url,
+                          externalUrl: data.url,
+                          isIframe: !!data.isIframe
+                        });
+                        setPlayerOpen(true);
+                      } catch (err) {
+                        console.error('Pengu channel failed:', err);
+                        setTvError(`Couldn't load "${channel.title}" right now. Try another channel.`);
+                      }
+                      return;
+                    }
+                    setSelectedStream({
+                      title: channel.title,
+                      url: channel.url,
                       externalUrl: channel.url,
-                      isIframe: channel.url.includes('framextv') || channel.url.includes('pengu.uk/play')
+                      isIframe: channel.url.includes('pengu.uk/play')
                     });
                     setPlayerOpen(true);
                   }}
