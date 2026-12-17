@@ -45,8 +45,22 @@ interface LiveChannel {
   url: string;
   image?: string;
   id?: string;
-  source?: 'pengu';
+  tvgId?: string;
+  group?: string;
+  source?: 'pengu' | 'free-tv' | 'iptv-org';
 }
+
+interface EpgProgram {
+  title: string;
+  start: number;
+  stop: number;
+}
+
+const isEventChannel = (title: string) =>
+  /\bvs\.?\b|\bversus\b|\s@\s/i.test(title);
+
+const isSportsProgram = (title: string) =>
+  /\b(nba|wnba|nfl|mlb|nhl|ncaa|ufc|fifa|mls|premier league|champions league|basketball|football|baseball|hockey|soccer|tennis|golf|boxing|racing|motorsport)\b/i.test(title);
 
 interface TMDBResult {
   id: number;
@@ -59,8 +73,6 @@ interface TMDBResult {
   first_air_date?: string;
   external_ids?: { imdb_id?: string };
 }
-
-
 
 const MANIFEST_URLS = [
   'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D/manifest.json',
@@ -229,6 +241,8 @@ export default function App() {
   const [tmdbResults, setTmdbResults] = useState<any[]>([]);
   const [tmdbLoading, setTmdbLoading] = useState(false);
   const [submitAfterIdUpdate, setSubmitAfterIdUpdate] = useState(false);
+  const [epgPrograms, setEpgPrograms] = useState<Record<string, EpgProgram>>({});
+  const [tvSortMode, setTvSortMode] = useState<'az' | 'group'>('az');
 
   const formRef = useRef<HTMLFormElement>(null);
   const idInputRef = useRef<HTMLInputElement>(null);
@@ -249,126 +263,104 @@ export default function App() {
     } catch {}
   }, []);
 
-  // Load sports TV channels - fetch from GitHub IPTV and penguplay
-  useEffect(() => {
-    const loadLiveChannels = async () => {
-      const channels: LiveChannel[] = [];
-      let gitChannels: LiveChannel[] = [];
-      
-      try {
-        // Fetch from GitHub Free-TV IPTV
-        const gitRes = await fetch('https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8');
-        const gitText = await gitRes.text();
-        const lines = gitText.split('\n');
-        
-        for (let i = 0; i < lines.length; i++) {
-          const line = lines[i];
-          if (line.startsWith('#EXTINF:')) {
-            const nameMatch = line.match(/tvg-name="([^"]+)"/);
-            const channelMatch = line.match(/,(.+)$/);
-            const title = nameMatch?.[1] || channelMatch?.[1] || 'Stream';
-            const url = lines[i + 1]?.trim();
-            if (url && url.startsWith('http')) {
-              channels.push({ title: title.trim(), url });
-              i++;
-            }
-          }
-        }
-        
-        // Limit and dedupe GitHub channels
-        gitChannels = channels.slice(0, 150).filter((ch, idx, arr) => 
-          arr.findIndex(c => c.url === ch.url) === idx
-        );
-      } catch (err) {
-        console.error('Failed to fetch GitHub IPTV:', err);
-      }
-      
-      // Pengu live channels (fetched through the backend so the token stays server-side)
-      let penguLiveChannels: LiveChannel[] = [];
-      try {
-        const penguRes = await fetch('/api/tv/channels');
-        const penguData = await penguRes.json();
-        penguLiveChannels = (penguData.channels || []).map((ch: { id: string; title: string }) => ({
-          title: ch.title,
-          url: `pengu-tv:${ch.id}`, // placeholder key; the real stream is looked up when clicked
-          id: ch.id,
-          source: 'pengu' as const
-        }));
-      } catch (err) {
-        console.error('Failed to fetch Pengu channels:', err);
-      }
-      
-      // Fetch from iptv-org/iptv
-      let iptvOrgChannels: LiveChannel[] = [];
-      try {
-        const iptvRes = await fetch('https://iptv-org.github.io/iptv/index.m3u');
-        const iptvText = await iptvRes.text();
-        const iptvLines = iptvText.split('\n');
-        
-        for (let i = 0; i < iptvLines.length; i++) {
-          const line = iptvLines[i];
-          if (line.startsWith('#EXTINF:')) {
-            const nameMatch = line.match(/tvg-name="([^"]+)"/) || line.match(/group-title="([^"]+)"/);
-            const channelMatch = line.match(/,(.+)$/);
-            const title = nameMatch?.[1] || channelMatch?.[1] || 'Stream';
-            const url = iptvLines[i + 1]?.trim();
-            if (url && url.startsWith('http')) {
-              iptvOrgChannels.push({ title: title.trim(), url });
-              i++;
-            }
-          }
-        }
-        // Limit and dedupe iptv-org channels
-        iptvOrgChannels = iptvOrgChannels.slice(0, 300).filter((ch, idx, arr) => 
-          arr.findIndex(c => c.url === ch.url) === idx
-        );
-      } catch (err) {
-        console.error('Failed to fetch iptv-org:', err);
-      }
-      
-      // Combine all channels from three sources
-      const allChannels = [...gitChannels, ...iptvOrgChannels, ...penguLiveChannels];
-      
-      // Dedupe: keep sports channels (from penguLiveChannels) even with duplicate URLs,
-      // but remove duplicate non-sports channels and generic names
-      const genericNames = new Set(['General', 'Entertainment', 'News', 'Music', 'Movies', 'Series', 'Sports', 'Documentary', 'Education', 'Kids', 'Undefined', 'Unknown', 'Live', 'TV', 'Stream']);
-      const sportsTitles = new Set(penguLiveChannels.map(ch => ch.url));
-      const titleSeen = new Set<string>();
-      const urlSeen = new Set<string>();
-      const dedupedChannels = allChannels.filter(ch => {
-        const isSports = sportsTitles.has(ch.url);
-        const isDuplicate = urlSeen.has(ch.url);
-        const isGeneric = genericNames.has(ch.title);
-        const titleDuplicate = titleSeen.has(ch.title);
-        
-        if (isGeneric) return false;
-        
-        if (isSports) {
-          urlSeen.add(ch.url);
-          titleSeen.add(ch.title);
-          return true;
-        }
-        
-        if (!isDuplicate && !titleDuplicate) {
-          urlSeen.add(ch.url);
-          titleSeen.add(ch.title);
-          return true;
-        }
-        
-        return false;
-      }).sort((a, b) => a.title.localeCompare(b.title));
-      
-      if (dedupedChannels.length > 0) {
-        setLiveChannels(dedupedChannels);
-      } else {
-        // Fallback if all fail
-        const fallback = penguLiveChannels.sort((a, b) => a.title.localeCompare(b.title));
-        setLiveChannels(fallback);
-      }
-    };
-    loadLiveChannels();
-  }, []);
+  // Load live TV channels from all three sources
+useEffect(() => {
+  const loadLiveChannels = async () => {
+    const [gitResult, penguResult, iptvResult, epgResult] = await Promise.allSettled([
+      fetch('https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8').then(r => r.text()),
+      fetch('/api/tv/channels').then(r => r.json()),
+      fetch('https://iptv-org.github.io/iptv/index.m3u').then(r => r.text()),
+      fetch('/api/epg/current').then(r => r.json())
+    ]);
 
+    const parseM3U = (text: string, source: 'free-tv' | 'iptv-org'): LiveChannel[] => {
+      const result: LiveChannel[] = [];
+      const lines = text.split('\n');
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+
+        if (!line.startsWith('#EXTINF:')) continue;
+
+        const nameMatch = line.match(/tvg-name="([^"]+)"/);
+        const idMatch = line.match(/tvg-id="([^"]+)"/);
+        const groupMatch = line.match(/group-title="([^"]+)"/);
+        const channelMatch = line.match(/,(.+)$/);
+
+        const title = nameMatch?.[1] || channelMatch?.[1] || 'Stream';
+        const url = lines[i + 1]?.trim();
+
+        if (url?.startsWith('http')) {
+          result.push({
+            title: title.trim(),
+            url,
+            tvgId: idMatch?.[1],
+            group: groupMatch?.[1] || 'Other',
+            source
+          });
+          i++;
+        }
+      }
+
+      return result;
+    };
+
+    const gitChannels =
+      gitResult.status === 'fulfilled'
+        ? parseM3U(gitResult.value, 'free-tv')
+        : [];
+
+    const iptvOrgChannels =
+      iptvResult.status === 'fulfilled'
+        ? parseM3U(iptvResult.value, 'iptv-org')
+        : [];
+
+    const penguLiveChannels: LiveChannel[] =
+      penguResult.status === 'fulfilled'
+        ? (penguResult.value.channels || []).map((ch: { id: string; title: string }) => ({
+            title: ch.title,
+            url: `pengu-tv:${ch.id}`,
+            id: ch.id,
+            source: 'pengu'
+          }))
+        : [];
+
+    if (epgResult.status === 'fulfilled') {
+      setEpgPrograms(epgResult.value.programmes || {});
+    }
+
+    const allChannels = [
+      ...gitChannels,
+      ...iptvOrgChannels,
+      ...penguLiveChannels
+    ];
+
+    const genericNames = new Set([
+      'General', 'Entertainment', 'News', 'Music', 'Movies',
+      'Series', 'Sports', 'Documentary', 'Education',
+      'Kids', 'Undefined', 'Unknown', 'Live', 'TV', 'Stream'
+    ]);
+
+    const seenUrls = new Set<string>();
+    const seenTitles = new Set<string>();
+
+    const dedupedChannels = allChannels.filter(channel => {
+      if (genericNames.has(channel.title)) return false;
+
+      if (seenUrls.has(channel.url) || seenTitles.has(channel.title)) {
+        return false;
+      }
+
+      seenUrls.add(channel.url);
+      seenTitles.add(channel.title);
+      return true;
+    });
+
+    setLiveChannels(dedupedChannels);
+  };
+
+  loadLiveChannels();
+}, []);
   // Fetch PPV streams from API with smart refresh when unlocked
   const [ppvStreams, setPpvStreams] = useState<any[]>([]);
   const [ppvError, setPpvError] = useState(false);
@@ -817,12 +809,47 @@ export default function App() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '12px' }}>
                   {liveChannels
                     .filter((channel, idx, arr) => {
-                      const title = channel.title.toLowerCase();
-                      const isDuplicate = ['general', 'entertainment', 'news'].some(dup => title.includes(dup));
-                      if (isDuplicate) return false;
-                      return arr.findIndex(c => c.title === channel.title) === idx && channel.title.toLowerCase().includes(tvSearchQuery.toLowerCase());
-                    })
-                    .map((channel, idx) => (
+  const title = channel.title.toLowerCase();
+
+  const isDuplicate = ['general', 'entertainment', 'news']
+    .some(dup => title.includes(dup));
+
+  if (isDuplicate) return false;
+
+  if (!title.includes(tvSearchQuery.toLowerCase())) return false;
+
+  if (arr.findIndex(c => c.title === channel.title) !== idx) {
+    return false;
+  }
+
+  if (isEventChannel(channel.title)) {
+    const programme = channel.tvgId
+      ? epgPrograms[channel.tvgId]
+      : undefined;
+
+    const now = Date.now();
+
+    if (
+      !programme ||
+      programme.start > now ||
+      programme.stop <= now ||
+      !isSportsProgram(programme.title)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+})
+.sort((a, b) => {
+  if (tvSortMode === 'group') {
+    return (a.group || 'Other').localeCompare(b.group || 'Other')
+      || a.title.localeCompare(b.title);
+  }
+
+  return a.title.localeCompare(b.title);
+})
+.map((channel, idx) => (
                 <button
                   key={idx}
                   onClick={async () => {
