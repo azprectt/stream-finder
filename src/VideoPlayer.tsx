@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import HLS from 'hls.js';
 
 interface VideoPlayerProps {
@@ -8,86 +8,138 @@ interface VideoPlayerProps {
   isIframe?: boolean;
 }
 
+export type PlayerMode = 'iframe' | 'video';
+
+const DIRECT_MEDIA = /\.(m3u8|mp4|webm|mkv)(?:[?#]|$)/i;
+
+export const isHlsUrl = (url: string) => /\.m3u8(?:[?#]|$)/i.test(url);
+
+/**
+ * Decide how to play a URL. Based only on the URL and the explicit isIframe flag.
+ * Titles are never used ("HDTV", "Alive", "Delivery" etc. must not change the player).
+ */
+export function getPlayerMode(url?: string, isIframeFlag?: boolean): PlayerMode {
+  if (!url) return 'video';
+  if (DIRECT_MEDIA.test(url)) return 'video';
+  if (isIframeFlag) return 'iframe';
+  if (!/^https?:\/\//i.test(url)) return 'iframe';
+  if (url.includes('framextv') || url.includes('pengu.uk')) return 'iframe';
+  return 'video';
+}
+
+export function getIframeSrc(url?: string): string | null {
+  if (!url) return null;
+  if (!/^https?:\/\//i.test(url)) {
+    return `https://framextv.fun/embed/${encodeURIComponent(url)}?autoplay=1&muted=0`;
+  }
+  return url;
+}
+
+const MAX_NETWORK_RETRIES = 3;
+const MAX_MEDIA_RECOVERIES = 2;
+
 export function VideoPlayer({
   url,
   title,
-  isLive,
-  isIframe: isIframeUrl
+  isIframe: isIframeFlag
 }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-  // Determine if URL should use iframe based on URL patterns
-  const shouldUseIframe = () => {
-    if (isIframeUrl) return true;
-    if (!url) return false;
-    if (url.includes('framextv')) return true;
-    if (url.includes('pengu.uk')) return true;
-    if (title?.toLowerCase().includes('live') || title?.toLowerCase().includes('tv')) return true;
-    if (!url.startsWith('http')) return true; // Channel name
-    return false;
-  };
+  const [error, setError] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
-  const [useIframe, setUseIframe] = React.useState(shouldUseIframe());
+  const mode = useMemo(() => getPlayerMode(url, isIframeFlag), [url, isIframeFlag]);
+  const iframeSrc = mode === 'iframe' ? getIframeSrc(url) : null;
 
+  // Clear any previous error when the stream changes
   useEffect(() => {
-    setUseIframe(shouldUseIframe());
-  }, [url]);
+    setError(null);
+  }, [url, isIframeFlag]);
 
+  // <video> / HLS playback
   useEffect(() => {
-    if (!url || !videoRef.current || useIframe) return;
-
+    if (mode !== 'video' || !url) return;
     const video = videoRef.current;
+    if (!video) return;
 
-    // Try HLS player first
-    if (url.includes('.m3u8')) {
+    let hls: HLS | null = null;
+    let networkRetries = 0;
+    let mediaRecoveries = 0;
+
+    const tryPlay = () => {
+      video.play().catch((err: unknown) => {
+        const name = (err as { name?: string })?.name;
+        // Autoplay blocked or interrupted by a new load: not a real failure, controls are visible.
+        if (name === 'NotAllowedError' || name === 'AbortError') return;
+        console.error('Playback failed:', err);
+        setError('Playback failed. The stream may be offline or unsupported.');
+      });
+    };
+
+    const onVideoError = () => {
+      setError('This stream could not be loaded.');
+    };
+    video.addEventListener('error', onVideoError);
+
+    const failHls = (message: string) => {
+      if (hls) {
+        hls.destroy();
+        hls = null;
+      }
+      setError(message);
+    };
+
+    if (isHlsUrl(url)) {
       if (HLS.isSupported()) {
-        const hls = new HLS();
+        hls = new HLS();
+        hls.on(HLS.Events.MANIFEST_PARSED, tryPlay);
+        hls.on(HLS.Events.ERROR, (_event, data) => {
+          if (!data.fatal || !hls) return; // hls.js recovers from non-fatal errors itself
+          switch (data.type) {
+            case HLS.ErrorTypes.NETWORK_ERROR:
+              if (networkRetries < MAX_NETWORK_RETRIES) {
+                networkRetries += 1;
+                hls.startLoad();
+              } else {
+                failHls('Network error while loading the stream.');
+              }
+              break;
+            case HLS.ErrorTypes.MEDIA_ERROR:
+              if (mediaRecoveries < MAX_MEDIA_RECOVERIES) {
+                mediaRecoveries += 1;
+                hls.recoverMediaError();
+              } else {
+                failHls('This stream uses a format your browser cannot play.');
+              }
+              break;
+            default:
+              failHls('This stream could not be played.');
+          }
+        });
         hls.loadSource(url);
         hls.attachMedia(video);
-        hls.on(HLS.Events.MANIFEST_PARSED, () => video.play());
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = url;
+        video.src = url; // Safari native HLS
+        tryPlay();
+      } else {
+        setError('This browser cannot play HLS streams.');
       }
     } else {
-      // Use backend proxy with caching and range request support
+      // Backend proxy with caching and range request support
       video.src = `/api/video?url=${encodeURIComponent(url)}`;
+      tryPlay();
     }
-  }, [url, useIframe]);
 
-  // For PPV iframe URLs from the API, use them directly
-  const getIframeUrl = () => {
-    if (isIframeUrl && url) {
-      return url;
-    }
-    if (url?.includes('framextv')) {
-      return url;
-    }
-    // Handle pengu.uk redirect URLs as iframes
-    if (url?.includes('pengu.uk')) {
-      return url;
-    }
-    // If URL looks like a channel name, try frameXTV
-    if (url && !url.startsWith('http')) {
-      return `https://framextv.fun/embed/${url}?autoplay=1&muted=0`;
-    }
-    return null;
-  };
-
-  const iframeUrl = getIframeUrl();
-
-  const handleSandboxToggle = () => {
-    const iframe = document.getElementById('framez') as HTMLIFrameElement;
-    if (!iframe) return;
-    
-    const src = iframe.src;
-    if (iframe.sandbox.value === 'allow-forms allow-pointer-lock allow-same-origin allow-scripts allow-top-navigation') {
-      iframe.removeAttribute('sandbox');
-    }
-    if (src) {
-      iframe.src = src;
-    }
-    iframe.setAttribute('sandbox', 'allow-forms allow-pointer-lock allow-same-origin allow-scripts allow-top-navigation');
-  };
+    return () => {
+      video.removeEventListener('error', onVideoError);
+      if (hls) {
+        hls.destroy(); // stops segment/manifest fetching and detaches from the video
+        hls = null;
+      }
+      video.pause();
+      video.removeAttribute('src');
+      video.load(); // release the previous source
+    };
+  }, [url, mode, retryKey]);
 
   // Listen for player events from anisrc.ru
   useEffect(() => {
@@ -109,7 +161,7 @@ export function VideoPlayer({
         } catch {}
       }
     };
-    
+
     window.addEventListener('message', handlePlayerEvent);
     return () => window.removeEventListener('message', handlePlayerEvent);
   }, [url]);
@@ -123,66 +175,77 @@ export function VideoPlayer({
       position: 'relative',
       border: '1px solid var(--line)'
     }}>
-      {!useIframe && (
+      {/* No stream selected */}
+      {!url && (
+        <div style={centered}>No stream selected</div>
+      )}
+
+      {/* <video> / HLS */}
+      {url && mode === 'video' && (
         <video
           ref={videoRef}
           controls
           autoPlay
+          playsInline
           crossOrigin="anonymous"
           style={{ width: '100%', height: '100%' }}
         />
       )}
-      {useIframe && (iframeUrl || url) && (
-        <>
 
-          <iframe
-  ref={iframeRef}
-  name="framez"
-  id="framez"
-  src={iframeUrl || url}
-  width="100%"
-  height="100%"
-  frameBorder="0"
-  allowFullScreen
-  allow="autoplay; encrypted-media; audio *; fullscreen; picture-in-picture"
-  title={title || 'Movie Embed Player'}
-  style={{ display: 'block' }}
-/>
-        </>
+      {/* iframe: only ever rendered when we actually have a src, so the
+          "Unable to load player" message can never appear beside it */}
+      {url && mode === 'iframe' && iframeSrc && (
+        <iframe
+          key={iframeSrc}
+          src={iframeSrc}
+          width="100%"
+          height="100%"
+          frameBorder="0"
+          allowFullScreen
+          allow="autoplay; encrypted-media; audio *; fullscreen; picture-in-picture"
+          title={title || 'Movie Embed Player'}
+          style={{ display: 'block' }}
+        />
       )}
-      {useIframe && !iframeUrl && (
-        <div style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: '100%',
-          height: '100%',
-          color: 'var(--muted)'
-        }}>
-          Unable to load player
+
+      {/* Playback error overlay (video/HLS only) */}
+      {mode === 'video' && error && (
+        <div style={{ ...centered, position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)', flexDirection: 'column', gap: '12px', textAlign: 'center', padding: '16px' }}>
+          <div>{error}</div>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              onClick={() => { setError(null); setRetryKey(k => k + 1); }}
+              style={overlayButton}
+            >
+              Retry
+            </button>
+            {url && /^https?:\/\//i.test(url) && (
+              <a href={url} target="_blank" rel="noopener noreferrer" style={{ ...overlayButton, textDecoration: 'none' }}>
+                Open in new tab
+              </a>
+            )}
+          </div>
         </div>
-      )}
-      {!useIframe && url && iframeUrl && (url.includes('.m3u8') || url.startsWith('http')) && (
-        <button
-          onClick={() => setUseIframe(!useIframe)}
-          style={{
-            position: 'absolute',
-            bottom: '8px',
-            right: '8px',
-            background: 'rgba(0,0,0,0.7)',
-            border: '1px solid rgba(255,255,255,0.3)',
-            color: 'white',
-            padding: '4px 8px',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            fontSize: '0.75rem',
-            zIndex: 10
-          }}
-          title="Switch player"
-        >
-          {useIframe ? 'HLS' : 'Backup'}
-        </button>
       )}
     </div>
   );
 }
+
+const centered: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  width: '100%',
+  height: '100%',
+  color: 'var(--muted)'
+};
+
+const overlayButton: React.CSSProperties = {
+  background: 'rgba(255,255,255,0.12)',
+  border: '1px solid rgba(255,255,255,0.3)',
+  color: 'white',
+  padding: '6px 12px',
+  borderRadius: '6px',
+  cursor: 'pointer',
+  fontSize: '0.85rem'
+};
