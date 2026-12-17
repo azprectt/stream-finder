@@ -19,7 +19,105 @@ export function createApp() {
   // Pengu base URL (the auth token lives in it, so it never leaves the server)
   const penguBase = () =>
     (process.env.MANIFEST_URL_1 || DEFAULT_PENGU_BASE).replace(/\/manifest\.json$/, '').replace(/\/+$/, '');
+// Current TV programme guide
+let epgCache: {
+  data: Record<string, { title: string; start: number; stop: number }>;
+  timestamp: number;
+} | null = null;
 
+app.get('/api/epg/current', async (c) => {
+  if (epgCache && Date.now() - epgCache.timestamp < 120000) {
+    return c.json({ programmes: epgCache.data });
+  }
+
+  try {
+    const response = await fetch(
+      'https://iptv-epg.org/files/epg-us.xml',
+      { signal: AbortSignal.timeout(25000) }
+    );
+
+    if (!response.ok) {
+      throw new Error('EPG source unavailable');
+    }
+
+    const xml = await response.text();
+    const programmes: Record<string, {
+      title: string;
+      start: number;
+      stop: number;
+    }> = {};
+
+    const now = Date.now();
+
+    const decodeXmlText = (value: string) =>
+      value
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'");
+
+    const parseXmlDate = (value: string): number => {
+      const match = value.match(
+        /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\s*([+-]\d{4})?/
+      );
+
+      if (!match) return 0;
+
+      const [, year, month, day, hour, minute, second, zone] = match;
+
+      const utc = Date.UTC(
+        Number(year),
+        Number(month) - 1,
+        Number(day),
+        Number(hour),
+        Number(minute),
+        Number(second)
+      );
+
+      if (!zone) return utc;
+
+      const sign = zone[0] === '+' ? 1 : -1;
+      const offset =
+        (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(3, 5))) *
+        60000;
+
+      return utc - sign * offset;
+    };
+
+    const programmeRegex = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
+
+    for (const match of xml.matchAll(programmeRegex)) {
+      const attrs = match[1];
+      const body = match[2];
+
+      const channelId = attrs.match(/\bchannel="([^"]+)"/)?.[1];
+      const startText = attrs.match(/\bstart="([^"]+)"/)?.[1];
+      const stopText = attrs.match(/\bstop="([^"]+)"/)?.[1];
+      const title = body.match(/<title[^>]*>([\s\S]*?)<\/title>/)?.[1];
+
+      if (!channelId || !startText || !stopText || !title) continue;
+
+      const start = parseXmlDate(startText);
+      const stop = parseXmlDate(stopText);
+
+      if (start <= now && stop > now) {
+        programmes[channelId] = {
+          title: decodeXmlText(title),
+          start,
+          stop
+        };
+      }
+    }
+
+    epgCache = { data: programmes, timestamp: now };
+
+    return c.json({ programmes });
+  } catch (err) {
+    console.error('EPG fetch failed:', err);
+    return c.json({ programmes: {} }, 502);
+  }
+});
   // Pengu live channels: manifest -> TV catalogs -> channel list (streams are looked up on click)
   app.get('/api/tv/channels', async (c) => {
     try {
