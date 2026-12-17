@@ -136,19 +136,19 @@ export function VideoPlayer({
         <>
 
           <iframe
-            ref={iframeRef}
-            name="framez"
-            id="framez"
-            src={iframeUrl || url}
-            width="100%"
-            height="100%"
-            frameBorder="0"
-            allowFullScreen
-            allow="autoplay; encrypted-media; audio *"
-            title={title || 'frameXTV Stream Player'}
-
-            style={{ display: 'block' }}
-          />
+  ref={iframeRef}
+  name="framez"
+  id="framez"
+  src={iframeUrl || url}
+  width="100%"
+  height="100%"
+  frameBorder="0"
+  allowFullScreen
+  allow="autoplay; encrypted-media; audio *; fullscreen; picture-in-picture"
+  sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
+  title={title || 'Movie Embed Player'}
+  style={{ display: 'block' }}
+/>
         </>
       )}
       {useIframe && !iframeUrl && (
