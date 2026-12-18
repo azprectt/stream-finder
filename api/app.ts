@@ -24,7 +24,17 @@ export function createApp() {
       .replace(/\/manifest\.json(?:\?.*)?$/i, '')
       .replace(/\/+$/, '');
   };
+const cncverseBase = () => {
+  const manifestUrl = process.env.MANIFEST_URL_2?.trim();
 
+  if (!manifestUrl) {
+    throw new Error('MANIFEST_URL_2 is not configured');
+  }
+
+  return manifestUrl
+    .replace(/\/manifest\.json(?:\?.*)?$/i, '')
+    .replace(/\/+$/, '');
+};
   /**
    * Convert an AIOStreams manifest URL into its addon base URL.
    * Path variants (for example /v/http-only/manifest.json) stay in the path.
