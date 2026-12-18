@@ -765,7 +765,7 @@ useEffect(() => {
         {(tvMode || showLiveTV) && liveChannels.length > 0 && (
           <>
             <div style={{ marginTop: '48px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 style={{ marginBottom: 0, fontSize: '1.2rem', fontWeight: 700 }}>📺 Channels</h2>
+              <h2 style={{ marginBottom: 0, fontSize: '1.2rem', fontWeight: 700 }}>Channels</h2>
               {showPPVSecret && (
               <button
                 onClick={() => setIsPPV(!isPPV)}
@@ -1021,7 +1021,7 @@ useEffect(() => {
                 >
                   <div>{result.title || result.name}</div>
                   <div>
-                    {result.media_type === 'tv' ? '📺 Series' : result.media_type === 'movie' ? '🎬 Movie' : ''}
+                    {result.media_type === 'tv' ? 'Series' : result.media_type === 'movie' ? 'Movie' : ''}
                     {result.release_date && ` • ${new Date(result.release_date).getFullYear()}`}
                   </div>
                 </button>
