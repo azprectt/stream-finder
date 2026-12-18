@@ -24,46 +24,16 @@ export function createApp() {
       .replace(/\/manifest\.json(?:\?.*)?$/i, '')
       .replace(/\/+$/, '');
   };
-const cncverseBase = () => {
-  const manifestUrl = process.env.MANIFEST_URL_2?.trim();
+  const cncverseBase = () => {
+    const manifestUrl = process.env.MANIFEST_URL_2?.trim();
 
-  if (!manifestUrl) {
-    throw new Error('MANIFEST_URL_2 is not configured');
-  }
-
-  return manifestUrl
-    .replace(/\/manifest\.json(?:\?.*)?$/i, '')
-    .replace(/\/+$/, '');
-};
-  /**
-   * Convert an AIOStreams manifest URL into its addon base URL.
-   * Path variants (for example /v/http-only/manifest.json) stay in the path.
-   * Query variants (for example /manifest.json?v=http-only) are returned
-   * separately so the same variant can be added to the stream request.
-   */
-  const getAioStreamsConfig = (manifestUrl: string) => {
-    const parsedUrl = new URL(manifestUrl);
-
-    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-      throw new Error('AIOSTREAMS_MANIFEST_URL must use HTTP or HTTPS');
+    if (!manifestUrl) {
+      throw new Error('MANIFEST_URL_2 is not configured');
     }
 
-    if (!/\/manifest\.json$/i.test(parsedUrl.pathname)) {
-      throw new Error('AIOSTREAMS_MANIFEST_URL must end with /manifest.json');
-    }
-
-    const variant = parsedUrl.searchParams.get('v');
-
-    parsedUrl.search = '';
-    parsedUrl.hash = '';
-    parsedUrl.pathname = parsedUrl.pathname
-      .replace(/\/manifest\.json$/i, '')
+    return manifestUrl
+      .replace(/\/manifest\.json(?:\?.*)?$/i, '')
       .replace(/\/+$/, '');
-
-    return {
-      baseUrl: parsedUrl.toString().replace(/\/+$/, ''),
-      variant
-    };
   };
   // Current TV programme guide
   let epgCache: {
