@@ -477,11 +477,20 @@ const providerStreams = [
     title: 'VidCore',
     name: 'VidCore',
     url: type === 'series'
-      ? `https://vidcore.org/embed/tv/${providerId}/${season}/${episode}`
-      : `https://vidcore.org/embed/movie/${providerId}`,
+      ? `https://vidcore.org/embed/tv/${tmdbProviderId}/${season}/${episode}`
+      : `https://vidcore.org/embed/movie/${tmdbProviderId}`,
     isIframe: true,
     type: 'iframe'
   },
+  {
+    title: 'VidZen',
+    name: 'VidZen',
+    url: type === 'series'
+      ? `https://vidzen.fun/tv/${tmdbProviderId}/${season}/${episode}`
+      : `https://vidzen.fun/movie/${tmdbProviderId}`,
+    isIframe: true,
+    type: 'iframe'
+  }
   {
     title: 'Nxsha',
     name: 'Nxsha',
