@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import HLS from 'hls.js';
+import { MkvPlayer, isMkvStream } from './MkvPlayer';
 
 interface VideoPlayerProps {
   url?: string;
@@ -280,8 +281,17 @@ export function VideoPlayer({
       {/* Waiting for /api/resolve (Pengu links), or a URL we can't play */}
       {url && !playback && <div style={centered}>{mustResolve ? 'Checking stream…' : 'Unsupported stream URL'}</div>}
 
+      {/* MKV files are remuxed into fragmented MP4 in the browser. */}
+      {playback?.mode === 'video' && isMkvStream(src, contentType) && (
+        <MkvPlayer
+          url={`/api/video?url=${encodeURIComponent(src || '')}`}
+          title={title}
+          onError={setError}
+        />
+      )}
+
       {/* <video> / HLS. No crossOrigin attribute: direct CDN files usually lack CORS headers. */}
-      {playback?.mode === 'video' && (
+      {playback?.mode === 'video' && !isMkvStream(src, contentType) && (
         <video
           ref={videoRef}
           controls
@@ -307,7 +317,7 @@ export function VideoPlayer({
       )}
 
       {/* Playback error overlay (video/HLS only) */}
-      {playback?.mode === 'video' && error && (
+      {playback?.mode === 'video' && !isMkvStream(src, contentType) && error && (
         <div style={{ ...centered, position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)', flexDirection: 'column', gap: '12px', textAlign: 'center', padding: '16px' }}>
           <div>{error}</div>
           <div style={{ display: 'flex', gap: '8px' }}>
