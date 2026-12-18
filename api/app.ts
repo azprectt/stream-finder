@@ -311,6 +311,18 @@ export function createApp() {
             );
 
             console.log(`AIOStreams returned ${aioResults.length} results`);
+
+console.log(
+  'AIOStreams result structure:',
+  aioResults.slice(0, 5).map((stream: any) => ({
+    keys: Object.keys(stream),
+    hasUrl: typeof stream.url === 'string',
+    hasExternalUrl: typeof stream.externalUrl === 'string',
+    hasInfoHash: typeof stream.infoHash === 'string',
+    name: stream.name,
+    title: stream.title
+  }))
+);
           } else {
             console.warn('AIOStreams response:', aioResponse.status);
           }
