@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { resolveMedia, ResolveError } from './resolve';
 import { tvCatalogIds, metasToChannels, pickStream, isBlockedUrl } from './pengu';
 
@@ -586,91 +588,156 @@ export function createApp() {
     }
   });
 
-  // Video proxy with range request support
-  const videoCache = new Map<string, { data: ArrayBuffer; ts: number }>();
+  // Streaming range proxy. It forwards the upstream body instead of buffering the
+  // entire movie in memory, and blocks local/private network targets.
+  const isPrivateAddress = (address: string): boolean => {
+    const value = address.toLowerCase().split('%')[0];
+
+    if (isIP(value) === 4) {
+      const parts = value.split('.').map(Number);
+      const [a, b] = parts;
+      return (
+        a === 0 || a === 10 || a === 127 || a >= 224 ||
+        (a === 100 && b >= 64 && b <= 127) ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168) ||
+        (a === 192 && b === 0) ||
+        (a === 192 && b === 2) ||
+        (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+        (a === 203 && b === 0)
+      );
+    }
+
+    if (isIP(value) === 6) {
+      if (value.startsWith('::ffff:')) {
+        const mapped = value.slice(7);
+        return isIP(mapped) === 4 ? isPrivateAddress(mapped) : true;
+      }
+      // Only globally routable IPv6 unicast (2000::/3) is accepted.
+      return !(value.startsWith('2') || value.startsWith('3')) ||
+        value.startsWith('2001:db8:');
+    }
+
+    return true;
+  };
+
+  const assertPublicHttpUrl = async (value: string): Promise<URL> => {
+    let parsed: URL;
+    try {
+      parsed = new URL(value);
+    } catch {
+      throw new Error('Invalid stream URL');
+    }
+
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      parsed.username || parsed.password ||
+      (parsed.port && parsed.port !== '80' && parsed.port !== '443')
+    ) {
+      throw new Error('Only public HTTP(S) stream URLs are allowed');
+    }
+
+    const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    if (
+      !hostname ||
+      hostname === 'localhost' ||
+      hostname.endsWith('.localhost') ||
+      hostname.endsWith('.local') ||
+      hostname.endsWith('.internal')
+    ) {
+      throw new Error('Private network destinations are not allowed');
+    }
+
+    const ipVersion = isIP(hostname);
+    const addresses = ipVersion
+      ? [{ address: hostname }]
+      : await lookup(hostname, { all: true, verbatim: true });
+
+    if (!addresses.length || addresses.some(item => isPrivateAddress(item.address))) {
+      throw new Error('Private network destinations are not allowed');
+    }
+
+    return parsed;
+  };
 
   app.get('/api/video', async (c) => {
     try {
-      const url = c.req.query('url');
+      const rawUrl = c.req.query('url');
       const range = c.req.header('range');
 
-      if (!url) return c.json({ error: 'URL required' }, 400);
-
-      const cacheKey = url;
-      const cached = videoCache.get(cacheKey);
-      const now = Date.now();
-
-      // Cache for 10 minutes
-      if (cached && now - cached.ts < 600000) {
-        const data = cached.data;
-        if (range) {
-          const parts = range.replace(/bytes=/, '').split('-');
-          const start = parseInt(parts[0]);
-          const end = parts[1] ? parseInt(parts[1]) : data.byteLength - 1;
-          return c.body(data.slice(start, end + 1), 206, {
-            'Content-Type': 'video/mp4',
-            'Content-Length': String(end - start + 1),
-            'Content-Range': `bytes ${start}-${end}/${data.byteLength}`,
-            'Accept-Ranges': 'bytes',
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Expose-Headers': 'Content-Length, Content-Range'
-          });
-        }
-        return c.body(data, 200, {
-          'Content-Type': 'video/mp4',
-          'Content-Length': String(data.byteLength),
-          'Accept-Ranges': 'bytes',
-          'Access-Control-Allow-Origin': '*'
-        });
+      if (!rawUrl) return c.json({ error: 'URL required' }, 400);
+      if (range && !/^bytes=\d*-\d*$/.test(range)) {
+        return c.json({ error: 'Only a single byte range is supported' }, 400);
       }
 
-      const agents = [
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'VLC/3.0.0',
-        'ffmpeg'
-      ];
-      const ua = agents[Math.floor(Math.random() * agents.length)];
+      let target = await assertPublicHttpUrl(rawUrl);
+      let upstream: Response | null = null;
 
-      const res = await fetch(url as string, {
-        headers: {
-          'User-Agent': ua,
-          'Referer': url,
-          'Range': range || 'bytes=0-',
-          'Connection': 'keep-alive'
-        }
-      });
-
-      if (!res.ok) return c.json({ error: `CDN error: ${res.status}` }, res.status);
-
-      const buffer = await res.arrayBuffer();
-      videoCache.set(cacheKey, { data: buffer, ts: now });
-
-      const contentLength = buffer.byteLength;
-      if (range) {
-        const parts = range.replace(/bytes=/, '').split('-');
-        const start = parseInt(parts[0]) || 0;
-        const end = parts[1] ? parseInt(parts[1]) : contentLength - 1;
-        return c.body(buffer.slice(start, end + 1), 206, {
-          'Content-Type': 'video/mp4',
-          'Content-Length': String(end - start + 1),
-          'Content-Range': `bytes ${start}-${end}/${contentLength}`,
-          'Accept-Ranges': 'bytes',
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Expose-Headers': 'Content-Length, Content-Range'
+      for (let redirects = 0; redirects <= 5; redirects += 1) {
+        upstream = await fetch(target.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(30000),
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; StreamFinder/1.0)',
+            'Accept': '*/*',
+            ...(range ? { Range: range } : {})
+          }
         });
+
+        if (upstream.status < 300 || upstream.status >= 400) break;
+
+        const location = upstream.headers.get('location');
+        if (!location || redirects === 5) {
+          return c.json({ error: 'The stream redirected too many times' }, 502);
+        }
+
+        await upstream.body?.cancel();
+        target = await assertPublicHttpUrl(new URL(location, target).toString());
       }
 
-      return c.body(buffer, 200, {
-        'Content-Type': 'video/mp4',
-        'Content-Length': String(contentLength),
-        'Accept-Ranges': 'bytes',
-        'Access-Control-Allow-Origin': '*'
+      if (!upstream) return c.json({ error: 'Stream source did not respond' }, 502);
+
+      // A range-aware client must not accidentally receive a full multi-GB file
+      // when an upstream server ignores the Range header.
+      if (range && upstream.status === 200) {
+        await upstream.body?.cancel();
+        return c.json({ error: 'This stream source does not support byte-range requests' }, 502);
+      }
+
+      const headers = new Headers();
+      for (const name of [
+        'content-type',
+        'content-length',
+        'content-range',
+        'accept-ranges',
+        'etag',
+        'last-modified'
+      ]) {
+        const value = upstream.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+
+      if (!headers.has('content-type')) {
+        headers.set('content-type', 'application/octet-stream');
+      }
+      if (upstream.status === 206 && !headers.has('accept-ranges')) {
+        headers.set('accept-ranges', 'bytes');
+      }
+
+      headers.set('Access-Control-Allow-Origin', '*');
+      headers.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+      headers.set('Cache-Control', 'no-store');
+
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers
       });
-    } catch (err: any) {
-      console.error('Video proxy error:', err);
-      return c.json({ error: err.message }, 500);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Video proxy failed';
+      console.error('Video proxy error:', message);
+      return c.json({ error: message }, 502);
     }
   });
 
