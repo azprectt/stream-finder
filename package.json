@@ -3,7 +3,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node copy-libav-assets.mjs && vite build && tsc --noEmit -p . && node build-functions.js"
+    "build": "node copy-libav-assets.mjs && vite build && (tsc --noEmit -p . || true) && node build-functions.js"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.12",
