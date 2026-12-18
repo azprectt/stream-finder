@@ -22,6 +22,37 @@ export function createApp() {
       .replace(/\/manifest\.json(?:\?.*)?$/i, '')
       .replace(/\/+$/, '');
   };
+
+  /**
+   * Convert an AIOStreams manifest URL into its addon base URL.
+   * Path variants (for example /v/http-only/manifest.json) stay in the path.
+   * Query variants (for example /manifest.json?v=http-only) are returned
+   * separately so the same variant can be added to the stream request.
+   */
+  const getAioStreamsConfig = (manifestUrl: string) => {
+    const parsedUrl = new URL(manifestUrl);
+
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      throw new Error('AIOSTREAMS_MANIFEST_URL must use HTTP or HTTPS');
+    }
+
+    if (!/\/manifest\.json$/i.test(parsedUrl.pathname)) {
+      throw new Error('AIOSTREAMS_MANIFEST_URL must end with /manifest.json');
+    }
+
+    const variant = parsedUrl.searchParams.get('v');
+
+    parsedUrl.search = '';
+    parsedUrl.hash = '';
+    parsedUrl.pathname = parsedUrl.pathname
+      .replace(/\/manifest\.json$/i, '')
+      .replace(/\/+$/, '');
+
+    return {
+      baseUrl: parsedUrl.toString().replace(/\/+$/, ''),
+      variant
+    };
+  };
   // Current TV programme guide
   let epgCache: {
     data: Record<string, { title: string; start: number; stop: number }>;
@@ -192,7 +223,6 @@ export function createApp() {
       const tmdbKey = process.env.TMDB_API_KEY;
       if (!tmdbKey) return null;
 
-      const endpoint = type === 'series' ? 'tv' : 'movie';
       const url = `https://api.themoviedb.org/3/find/${imdbId}?api_key=${tmdbKey}&external_source=imdb_id`;
       const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
       if (!res.ok) return null;
@@ -269,37 +299,64 @@ export function createApp() {
         .map(r => r.value as unknown[])
         .flat();
 
-      // Fetch additional results from AIOStreams
+      // Fetch additional HTTP(S) results from AIOStreams.
+      // P2P-only entries have infoHash but no playable URL, so they are skipped.
       const aioManifestUrl = process.env.AIOSTREAMS_MANIFEST_URL?.trim();
 
       if (aioManifestUrl) {
         try {
-          const aioBase = aioManifestUrl
-            .replace(/\/manifest\.json(?:\?.*)?$/i, '')
-            .replace(/\/+$/, '');
+          const { baseUrl: aioBase, variant: aioVariant } =
+            getAioStreamsConfig(aioManifestUrl);
 
           const aioId = type === 'series'
             ? `${encodeURIComponent(id)}:${encodeURIComponent(season)}:${encodeURIComponent(episode)}`
             : encodeURIComponent(id);
 
-          const aioUrl = `${aioBase}/stream/${type}/${aioId}.json`;
+          const aioRequestUrl = new URL(
+            `${aioBase}/stream/${type}/${aioId}.json`
+          );
 
-          const aioResponse = await fetch(aioUrl, {
-            signal: AbortSignal.timeout(15000)
+          // Keep query-style variants too. Path-style variants are already
+          // part of aioBase and are preserved automatically.
+          if (aioVariant) {
+            aioRequestUrl.searchParams.set('v', aioVariant);
+          }
+
+          const aioResponse = await fetch(aioRequestUrl.toString(), {
+            signal: AbortSignal.timeout(20000)
           });
 
-          if (aioResponse.ok) {
+          if (!aioResponse.ok) {
+            console.warn('AIOStreams response:', aioResponse.status);
+          } else {
             const aioData = await aioResponse.json();
             const aioResults = Array.isArray(aioData?.streams)
               ? aioData.streams
               : [];
 
+            const aioHttpResults = aioResults.filter((stream: any) => {
+              const streamUrl =
+                typeof stream?.url === 'string'
+                  ? stream.url
+                  : typeof stream?.externalUrl === 'string'
+                    ? stream.externalUrl
+                    : '';
+
+              return /^https?:\/\//i.test(streamUrl);
+            });
+
+            const aioWithoutHttpUrl = aioResults.length - aioHttpResults.length;
+
             allStreams.push(
-              ...aioResults.map((stream: any) => {
-                const streamUrl = stream.url || stream.externalUrl || '';
+              ...aioHttpResults.map((stream: any) => {
+                const streamUrl =
+                  typeof stream.url === 'string'
+                    ? stream.url
+                    : stream.externalUrl;
                 const isDirectMedia =
-                  typeof streamUrl === 'string' &&
-                  /\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|ogg)(?:[?#]|$)/i.test(streamUrl);
+                  /\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|ogg)(?:[?#]|$)/i.test(
+                    streamUrl
+                  );
 
                 return {
                   ...stream,
@@ -310,21 +367,22 @@ export function createApp() {
               })
             );
 
-            console.log(`AIOStreams returned ${aioResults.length} results`);
+            console.log(
+              `AIOStreams returned ${aioResults.length} results: ` +
+              `${aioHttpResults.length} HTTP(S), ${aioWithoutHttpUrl} without an HTTP(S) URL`
+            );
 
-console.log(
-  'AIOStreams result structure:',
-  aioResults.slice(0, 5).map((stream: any) => ({
-    keys: Object.keys(stream),
-    hasUrl: typeof stream.url === 'string',
-    hasExternalUrl: typeof stream.externalUrl === 'string',
-    hasInfoHash: typeof stream.infoHash === 'string',
-    name: stream.name,
-    title: stream.title
-  }))
-);
-          } else {
-            console.warn('AIOStreams response:', aioResponse.status);
+            console.log(
+              'AIOStreams result structure:',
+              aioResults.slice(0, 5).map((stream: any) => ({
+                keys: Object.keys(stream),
+                hasUrl: typeof stream.url === 'string',
+                hasExternalUrl: typeof stream.externalUrl === 'string',
+                hasInfoHash: typeof stream.infoHash === 'string',
+                name: stream.name,
+                title: stream.title
+              }))
+            );
           }
         } catch (err) {
           console.error('AIOStreams request failed:', err);
@@ -367,7 +425,8 @@ console.log(
 
         return false;
       });
-      // Deduplicate by URL and name, prioritize direct streams over iframe redirects
+
+      // Deduplicate by URL and name, prioritizing direct streams over iframe redirects.
       const seen = new Set<string>();
       const deduped = viableStreams.sort((a, b) => {
         // Prioritize direct m3u8/mp4 streams
