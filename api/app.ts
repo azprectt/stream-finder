@@ -490,7 +490,7 @@ const providerStreams = [
       : `https://vidzen.fun/movie/${tmdbProviderId}`,
     isIframe: true,
     type: 'iframe'
-  }
+  },
   {
     title: 'Nxsha',
     name: 'Nxsha',
