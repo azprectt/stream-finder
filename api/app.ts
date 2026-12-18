@@ -262,9 +262,15 @@ export function createApp() {
             });
 
             if (!response.ok) {
-              console.warn(`${name} response: ${response.status}`);
-              return [];
-            }
+        const errorBody = await response.text();
+
+        console.warn(`${name} response:`, {
+        status: response.status,
+        body: errorBody.slice(0, 500)
+        });
+
+        return [];
+      }
 
             const data = await response.json();
             const streams = Array.isArray(data?.streams)
