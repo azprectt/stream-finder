@@ -400,35 +400,99 @@ const cineSrcUrl = type === 'series'
   ? `https://cinesrc.st/embed/tv/${tmdbId}?s=${season}&e=${episode}&${cineSrcParams.toString()}`
   : `https://cinesrc.st/embed/movie/${tmdbId}?${cineSrcParams.toString()}`;
 
-const providerStreams = tmdbId
-  ? [
-      {
-        title: 'CineSrc',
-        name: 'CineSrc',
-        url: cineSrcUrl,
-        isIframe: true,
-        type: 'iframe'
-      },
-      {
-        title: 'FlaxMovies',
-        name: 'FlaxMovies',
-        url: type === 'series'
-          ? `https://flaxmovies.xyz/embed/tv/${tmdbId}/${season}/${episode}`
-          : `https://flaxmovies.xyz/embed/movie/${tmdbId}`,
-        isIframe: true,
-        type: 'iframe'
-      },
-      {
-        title: 'VidCine',
-        name: 'VidCine',
-        url: type === 'series'
-          ? `https://player.vidcine.net/embed/tv/${tmdbId}/${season}/${episode}`
-          : `https://player.vidcine.net/embed/movie/${tmdbId}`,
-        isIframe: true,
-        type: 'iframe'
-      }
-    ]
-  : [];
+
+const providerId = encodeURIComponent(id);
+const tmdbProviderId = tmdbId ? encodeURIComponent(tmdbId) : '';
+
+const providerStreams = [
+  // Existing sources
+  ...(tmdbProviderId ? [
+    {
+      title: 'CineSrc',
+      name: 'CineSrc',
+      url: cineSrcUrl,
+      isIframe: true,
+      type: 'iframe'
+    },
+    {
+      title: 'FlaxMovies',
+      name: 'FlaxMovies',
+      url: type === 'series'
+        ? `https://flaxmovies.xyz/embed/tv/${tmdbProviderId}/${season}/${episode}`
+        : `https://flaxmovies.xyz/embed/movie/${tmdbProviderId}`,
+      isIframe: true,
+      type: 'iframe'
+    },
+    {
+      title: 'VidCine',
+      name: 'VidCine',
+      url: type === 'series'
+        ? `https://player.vidcine.net/embed/tv/${tmdbProviderId}/${season}/${episode}`
+        : `https://player.vidcine.net/embed/movie/${tmdbProviderId}`,
+      isIframe: true,
+      type: 'iframe'
+    },
+
+    // New TMDB-based sources
+    {
+      title: 'PrimeSrc',
+      name: 'PrimeSrc',
+      url: type === 'series'
+        ? `https://primesrc.me/embed/tv?tmdb=${tmdbProviderId}&season=${season}&episode=${episode}`
+        : `https://primesrc.me/embed/movie?tmdb=${tmdbProviderId}`,
+      isIframe: true,
+      type: 'iframe'
+    },
+    {
+      title: 'Cinezo',
+      name: 'Cinezo',
+      url: type === 'series'
+        ? `https://player.cinezo.live/embed/tv/${tmdbProviderId}/${season}/${episode}`
+        : `https://player.cinezo.live/embed/movie/${tmdbProviderId}`,
+      isIframe: true,
+      type: 'iframe'
+    },
+    {
+      title: 'Cinextream',
+      name: 'Cinextream',
+      url: type === 'series'
+        ? `https://cinextream.net/api/embed/tv/${tmdbProviderId}/${season}/${episode}?player=vidly`
+        : `https://cinextream.cc/api/embed/movie/${tmdbProviderId}`,
+      isIframe: true,
+      type: 'iframe'
+    },
+    {
+      title: 'Vidora',
+      name: 'Vidora',
+      url: type === 'series'
+        ? `https://vidora.ac/tv/${tmdbProviderId}/${season}/${episode}`
+        : `https://vidora.ac/movie/${tmdbProviderId}`,
+      isIframe: true,
+      type: 'iframe'
+    }
+  ] : []),
+
+  // Sources accepting the original TMDB or IMDb ID
+  {
+    title: 'VidCore',
+    name: 'VidCore',
+    url: type === 'series'
+      ? `https://vidcore.org/embed/tv/${providerId}/${season}/${episode}`
+      : `https://vidcore.org/embed/movie/${providerId}`,
+    isIframe: true,
+    type: 'iframe'
+  },
+  {
+    title: 'Nxsha',
+    name: 'Nxsha',
+    url: type === 'series'
+      ? `https://web.nxsha.app/embed/tv/${providerId}/${season}/${episode}`
+      : `https://web.nxsha.app/embed/movie/${providerId}`,
+    isIframe: true,
+    type: 'iframe'
+  }
+];
+
 
       return c.json({
         streams: [...providerStreams, ...sorted],
