@@ -1,0 +1,23 @@
+{
+  "name": "streaming-site",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && tsc --noEmit -p . || true && node build-functions.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.12",
+    "@hono/vite-dev-server": "^0.26.1",
+    "dotenv": "^18.0.10",
+    "hls.js": "^1.4.14",
+    "hono": "^4.13.27",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.3.3",
+    "vite": "^5.0.11"
+  }
+}
