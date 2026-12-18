@@ -385,41 +385,50 @@ export function createApp() {
         return 0;
       });
 
-      const providerStreams = tmdbId
-        ? type === 'series'
-          ? [
-            {
-              title: 'FlaxMovies',
-              name: 'FlaxMovies',
-              url: `https://flaxmovies.xyz/embed/tv/${tmdbId}/${season}/${episode}`,
-              isIframe: true,
-              type: 'iframe'
-            },
-            {
-              title: 'VidCine',
-              name: 'VidCine',
-              url: `https://player.vidcine.net/embed/tv/${tmdbId}/${season}/${episode}`,
-              isIframe: true,
-              type: 'iframe'
-            }
-          ]
-          : [
-            {
-              title: 'FlaxMovies',
-              name: 'FlaxMovies',
-              url: `https://flaxmovies.xyz/embed/movie/${tmdbId}`,
-              isIframe: true,
-              type: 'iframe'
-            },
-            {
-              title: 'VidCine',
-              name: 'VidCine',
-              url: `https://player.vidcine.net/embed/movie/${tmdbId}`,
-              isIframe: true,
-              type: 'iframe'
-            }
-          ]
-        : [];
+      const febboxToken = process.env.FEBBOX_TOKEN?.trim();
+
+const cineSrcParams = new URLSearchParams({
+  quality: '1080',
+  autoplay: 'true'
+});
+
+if (febboxToken) {
+  cineSrcParams.set('febbox', febboxToken);
+}
+
+const cineSrcUrl = type === 'series'
+  ? `https://cinesrc.st/embed/tv/${tmdbId}?s=${season}&e=${episode}&${cineSrcParams.toString()}`
+  : `https://cinesrc.st/embed/movie/${tmdbId}?${cineSrcParams.toString()}`;
+
+const providerStreams = tmdbId
+  ? [
+      {
+        title: 'CineSrc',
+        name: 'CineSrc',
+        url: cineSrcUrl,
+        isIframe: true,
+        type: 'iframe'
+      },
+      {
+        title: 'FlaxMovies',
+        name: 'FlaxMovies',
+        url: type === 'series'
+          ? `https://flaxmovies.xyz/embed/tv/${tmdbId}/${season}/${episode}`
+          : `https://flaxmovies.xyz/embed/movie/${tmdbId}`,
+        isIframe: true,
+        type: 'iframe'
+      },
+      {
+        title: 'VidCine',
+        name: 'VidCine',
+        url: type === 'series'
+          ? `https://player.vidcine.net/embed/tv/${tmdbId}/${season}/${episode}`
+          : `https://player.vidcine.net/embed/movie/${tmdbId}`,
+        isIframe: true,
+        type: 'iframe'
+      }
+    ]
+  : [];
 
       return c.json({
         streams: [...providerStreams, ...sorted],
