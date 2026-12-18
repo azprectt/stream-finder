@@ -194,7 +194,7 @@ export function createApp() {
   app.get('/api/streams/manifest', (c) => {
     return c.json({
       urls: [],
-      sources: ['Pengu', 'AIOStreams'],
+      sources: ['Pengu', 'CNCVerse'],
       success: true
     });
   });
@@ -240,101 +240,48 @@ export function createApp() {
         ? id
         : await getImdbToTmdbId(id, type);
 
-      const MANIFEST_URLS = [penguBase()];
+          const manifestSources = [
+        { name: 'Pengu', baseUrl: penguBase() },
+        { name: 'CNCVerse', baseUrl: cncverseBase() }
+      ];
 
-      // Try all APIs in parallel from backend with timeout
-      const promises = MANIFEST_URLS.map(baseUrl => {
-        // Stremio API: append /stream/{type}/{id}.json to base URL (remove /manifest.json if present)
-        const cleanBase = baseUrl.replace('/manifest.json', '');
-        const streamId = type === 'series'
-          ? `${encodeURIComponent(id)}:${encodeURIComponent(season)}:${encodeURIComponent(episode)}`
-          : encodeURIComponent(id);
-        const fullUrl = `${cleanBase}/stream/${type}/${streamId}.json`;
-        console.log(`Fetching streams from: ${fullUrl}`);
+      const streamId = type === 'series'
+        ? `${encodeURIComponent(id)}:${encodeURIComponent(season)}:${encodeURIComponent(episode)}`
+        : encodeURIComponent(id);
 
-        return Promise.race([
-          fetch(fullUrl, { signal: AbortSignal.timeout(15000) })
-            .then(r => {
-              if (!r.ok) {
-                console.log(`Response not ok from ${baseUrl}: ${r.status}`);
-                return null;
-              }
-              return r.json();
-            })
-            .then(data => {
-              const streams = data?.streams || [];
-              console.log(`Got ${streams.length} streams from ${baseUrl}`);
-              return streams;
-            })
-            .catch(err => {
-              console.error(`Error fetching from ${baseUrl}:`, err.message);
-              return [];
-            }),
-          new Promise(resolve => setTimeout(() => resolve([]), 6000))
-        ]);
-      });
+      // Fetch both addons concurrently. One failing won't stop the other.
+      const results = await Promise.all(
+        manifestSources.map(async ({ name, baseUrl }) => {
+          const fullUrl = `${baseUrl}/stream/${type}/${streamId}.json`;
 
-      console.log('Starting parallel fetches for', MANIFEST_URLS.length, 'manifests');
-      const results = await Promise.allSettled(promises);
-      let allStreams: any[] = results
-        .filter(r => r.status === 'fulfilled')
-        .map(r => r.value as unknown[])
-        .flat();
+          console.log(`Fetching ${name} streams from: ${fullUrl}`);
 
-      // Fetch additional HTTP(S) results from AIOStreams.
-      // P2P-only entries have infoHash but no playable URL, so they are skipped.
-      const aioManifestUrl = process.env.AIOSTREAMS_MANIFEST_URL?.trim();
-
-      if (aioManifestUrl) {
-        try {
-          const { baseUrl: aioBase, variant: aioVariant } =
-            getAioStreamsConfig(aioManifestUrl);
-
-          const aioId = type === 'series'
-            ? `${encodeURIComponent(id)}:${encodeURIComponent(season)}:${encodeURIComponent(episode)}`
-            : encodeURIComponent(id);
-
-          const aioRequestUrl = new URL(
-            `${aioBase}/stream/${type}/${aioId}.json`
-          );
-
-          // Keep query-style variants too. Path-style variants are already
-          // part of aioBase and are preserved automatically.
-          if (aioVariant) {
-            aioRequestUrl.searchParams.set('v', aioVariant);
-          }
-
-          const aioResponse = await fetch(aioRequestUrl.toString(), {
-            signal: AbortSignal.timeout(20000)
-          });
-
-          if (!aioResponse.ok) {
-            console.warn('AIOStreams response:', aioResponse.status);
-          } else {
-            const aioData = await aioResponse.json();
-            const aioResults = Array.isArray(aioData?.streams)
-              ? aioData.streams
-              : [];
-
-            const aioHttpResults = aioResults.filter((stream: any) => {
-              const streamUrl =
-                typeof stream?.url === 'string'
-                  ? stream.url
-                  : typeof stream?.externalUrl === 'string'
-                    ? stream.externalUrl
-                    : '';
-
-              return /^https?:\/\//i.test(streamUrl);
+          try {
+            const response = await fetch(fullUrl, {
+              signal: AbortSignal.timeout(15000)
             });
 
-            const aioWithoutHttpUrl = aioResults.length - aioHttpResults.length;
+            if (!response.ok) {
+              console.warn(`${name} response: ${response.status}`);
+              return [];
+            }
 
-            allStreams.push(
-              ...aioHttpResults.map((stream: any) => {
+            const data = await response.json();
+            const streams = Array.isArray(data?.streams)
+              ? data.streams
+              : [];
+
+            console.log(`${name} returned ${streams.length} streams`);
+
+            return streams
+              .map((stream: any) => {
                 const streamUrl =
-                  typeof stream.url === 'string'
+                  typeof stream?.url === 'string'
                     ? stream.url
-                    : stream.externalUrl;
+                    : typeof stream?.externalUrl === 'string'
+                      ? stream.externalUrl
+                      : '';
+
                 const isDirectMedia =
                   /\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|ogg)(?:[?#]|$)/i.test(
                     streamUrl
@@ -342,35 +289,22 @@ export function createApp() {
 
                 return {
                   ...stream,
-                  url: streamUrl,
-                  source: 'AIOStreams',
+                  ...(streamUrl ? { url: streamUrl } : {}),
+                  source: name,
                   isIframe: stream.isIframe ?? !isDirectMedia
                 };
               })
-            );
-
-            console.log(
-              `AIOStreams returned ${aioResults.length} results: ` +
-              `${aioHttpResults.length} HTTP(S), ${aioWithoutHttpUrl} without an HTTP(S) URL`
-            );
-
-            console.log(
-              'AIOStreams result structure:',
-              aioResults.slice(0, 5).map((stream: any) => ({
-                keys: Object.keys(stream),
-                hasUrl: typeof stream.url === 'string',
-                hasExternalUrl: typeof stream.externalUrl === 'string',
-                hasInfoHash: typeof stream.infoHash === 'string',
-                name: stream.name,
-                title: stream.title
-              }))
-            );
+              .filter((stream: any) =>
+                /^https?:\/\//i.test(stream.url || '')
+              );
+          } catch (err) {
+            console.error(`${name} fetch failed:`, err);
+            return [];
           }
-        } catch (err) {
-          console.error('AIOStreams request failed:', err);
-        }
-      }
+        })
+      );
 
+      let allStreams: any[] = results.flat();
       // For live TV, keep all streams including sports/channels
       // For movies, filter out sports/channels
       if (type === 'movie') {
@@ -402,8 +336,8 @@ export function createApp() {
           return true;
         }
 
-        // Allow valid HTTP(S) streams returned by AIOStreams
-        if (stream.source === 'AIOStreams') return true;
+       // Allow valid HTTP(S) streams returned by CNCVerse
+      if (stream.source === 'CNCVerse') return true;
 
         return false;
       });
