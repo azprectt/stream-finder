@@ -2,9 +2,6 @@ import { Hono } from 'hono';
 import { resolveMedia, ResolveError } from './resolve';
 import { tvCatalogIds, metasToChannels, pickStream, isBlockedUrl } from './pengu';
 
-// Fallback when MANIFEST_URL_1 is not set. Rotate the token and set MANIFEST_URL_1 in Netlify, then delete this.
-const DEFAULT_PENGU_BASE = 'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D';
-
 interface StreamResponse {
   success: boolean;
   data?: unknown;
@@ -14,110 +11,116 @@ interface StreamResponse {
 export function createApp() {
   const app = new Hono();
 
+  const penguBase = () => {
+    const manifestUrl = process.env.MANIFEST_URL_1?.trim();
 
-
-  // Pengu base URL (the auth token lives in it, so it never leaves the server)
-  const penguBase = () =>
-    (process.env.MANIFEST_URL_1 || DEFAULT_PENGU_BASE).replace(/\/manifest\.json$/, '').replace(/\/+$/, '');
-// Current TV programme guide
-let epgCache: {
-  data: Record<string, { title: string; start: number; stop: number }>;
-  timestamp: number;
-} | null = null;
-
-app.get('/api/epg/current', async (c) => {
-  if (epgCache && Date.now() - epgCache.timestamp < 120000) {
-    return c.json({ programmes: epgCache.data });
-  }
-
-  try {
-    const response = await fetch(
-      'https://iptv-epg.org/files/epg-us.xml',
-      { signal: AbortSignal.timeout(25000) }
-    );
-
-    if (!response.ok) {
-      throw new Error('EPG source unavailable');
+    if (!manifestUrl) {
+      throw new Error('MANIFEST_URL_1 is not configured');
     }
 
-    const xml = await response.text();
-    const programmes: Record<string, {
-      title: string;
-      start: number;
-      stop: number;
-    }> = {};
+    return manifestUrl
+      .replace(/\/manifest\.json(?:\?.*)?$/i, '')
+      .replace(/\/+$/, '');
+  };
+  // Current TV programme guide
+  let epgCache: {
+    data: Record<string, { title: string; start: number; stop: number }>;
+    timestamp: number;
+  } | null = null;
 
-    const now = Date.now();
+  app.get('/api/epg/current', async (c) => {
+    if (epgCache && Date.now() - epgCache.timestamp < 120000) {
+      return c.json({ programmes: epgCache.data });
+    }
 
-    const decodeXmlText = (value: string) =>
-      value
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&quot;/g, '"')
-        .replace(/&apos;/g, "'");
-
-    const parseXmlDate = (value: string): number => {
-      const match = value.match(
-        /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\s*([+-]\d{4})?/
+    try {
+      const response = await fetch(
+        'https://iptv-epg.org/files/epg-us.xml',
+        { signal: AbortSignal.timeout(25000) }
       );
 
-      if (!match) return 0;
-
-      const [, year, month, day, hour, minute, second, zone] = match;
-
-      const utc = Date.UTC(
-        Number(year),
-        Number(month) - 1,
-        Number(day),
-        Number(hour),
-        Number(minute),
-        Number(second)
-      );
-
-      if (!zone) return utc;
-
-      const sign = zone[0] === '+' ? 1 : -1;
-      const offset =
-        (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(3, 5))) *
-        60000;
-
-      return utc - sign * offset;
-    };
-
-    const programmeRegex = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
-
-    for (const match of xml.matchAll(programmeRegex)) {
-      const attrs = match[1];
-      const body = match[2];
-
-      const channelId = attrs.match(/\bchannel="([^"]+)"/)?.[1];
-      const startText = attrs.match(/\bstart="([^"]+)"/)?.[1];
-      const stopText = attrs.match(/\bstop="([^"]+)"/)?.[1];
-      const title = body.match(/<title[^>]*>([\s\S]*?)<\/title>/)?.[1];
-
-      if (!channelId || !startText || !stopText || !title) continue;
-
-      const start = parseXmlDate(startText);
-      const stop = parseXmlDate(stopText);
-
-      if (start <= now && stop > now) {
-        programmes[channelId] = {
-          title: decodeXmlText(title),
-          start,
-          stop
-        };
+      if (!response.ok) {
+        throw new Error('EPG source unavailable');
       }
+
+      const xml = await response.text();
+      const programmes: Record<string, {
+        title: string;
+        start: number;
+        stop: number;
+      }> = {};
+
+      const now = Date.now();
+
+      const decodeXmlText = (value: string) =>
+        value
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/&apos;/g, "'");
+
+      const parseXmlDate = (value: string): number => {
+        const match = value.match(
+          /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\s*([+-]\d{4})?/
+        );
+
+        if (!match) return 0;
+
+        const [, year, month, day, hour, minute, second, zone] = match;
+
+        const utc = Date.UTC(
+          Number(year),
+          Number(month) - 1,
+          Number(day),
+          Number(hour),
+          Number(minute),
+          Number(second)
+        );
+
+        if (!zone) return utc;
+
+        const sign = zone[0] === '+' ? 1 : -1;
+        const offset =
+          (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(3, 5))) *
+          60000;
+
+        return utc - sign * offset;
+      };
+
+      const programmeRegex = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
+
+      for (const match of xml.matchAll(programmeRegex)) {
+        const attrs = match[1];
+        const body = match[2];
+
+        const channelId = attrs.match(/\bchannel="([^"]+)"/)?.[1];
+        const startText = attrs.match(/\bstart="([^"]+)"/)?.[1];
+        const stopText = attrs.match(/\bstop="([^"]+)"/)?.[1];
+        const title = body.match(/<title[^>]*>([\s\S]*?)<\/title>/)?.[1];
+
+        if (!channelId || !startText || !stopText || !title) continue;
+
+        const start = parseXmlDate(startText);
+        const stop = parseXmlDate(stopText);
+
+        if (start <= now && stop > now) {
+          programmes[channelId] = {
+            title: decodeXmlText(title),
+            start,
+            stop
+          };
+        }
+      }
+
+      epgCache = { data: programmes, timestamp: now };
+
+      return c.json({ programmes });
+    } catch (err) {
+      console.error('EPG fetch failed:', err);
+      return c.json({ programmes: {} }, 502);
     }
-
-    epgCache = { data: programmes, timestamp: now };
-
-    return c.json({ programmes });
-  } catch (err) {
-    console.error('EPG fetch failed:', err);
-    return c.json({ programmes: {} }, 502);
-  }
-});
+  });
   // Pengu live channels: manifest -> TV catalogs -> channel list (streams are looked up on click)
   app.get('/api/tv/channels', async (c) => {
     try {
@@ -175,16 +178,12 @@ app.get('/api/epg/current', async (c) => {
   });
 
   // Streaming source endpoints - keep sensitive URLs on backend
-  app.get('/api/streams/manifest', async (c) => {
-    try {
-      const MANIFEST_URLS = [
-        process.env.MANIFEST_URL_1 || DEFAULT_PENGU_BASE
-      ];
-      return c.json({ urls: MANIFEST_URLS, success: true });
-    } catch (err) {
-      console.error('Manifest error:', err);
-      return c.json({ error: 'Failed to load streams' }, 500);
-    }
+  app.get('/api/streams/manifest', (c) => {
+    return c.json({
+      urls: [],
+      sources: ['Pengu', 'AIOStreams'],
+      success: true
+    });
   });
 
   // Convert IMDb ID to TMDB ID
@@ -192,12 +191,12 @@ app.get('/api/epg/current', async (c) => {
     try {
       const tmdbKey = process.env.TMDB_API_KEY;
       if (!tmdbKey) return null;
-      
+
       const endpoint = type === 'series' ? 'tv' : 'movie';
       const url = `https://api.themoviedb.org/3/find/${imdbId}?api_key=${tmdbKey}&external_source=imdb_id`;
       const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
       if (!res.ok) return null;
-      
+
       const data = await res.json();
       if (type === 'series' && data.tv_results?.[0]) {
         return data.tv_results[0].id.toString();
@@ -222,26 +221,25 @@ app.get('/api/epg/current', async (c) => {
       if (!id) {
         return c.json({ error: 'Missing id parameter' }, 400);
       }
-      const tmdbId = /^\d+$/.test(id)
-      ? id
-      : await getImdbToTmdbId(id, type);
-      
-      let endpoint = `/stream/movie/${id}.json`;
-      if (type === 'series') {
-        endpoint = `/stream/series/${id}:${season}:${episode}.json`;
+      if (type !== 'movie' && type !== 'series') {
+        return c.json({ error: 'Unsupported media type' }, 400);
       }
+      const tmdbId = /^\d+$/.test(id)
+        ? id
+        : await getImdbToTmdbId(id, type);
 
-      const MANIFEST_URLS = [
-        process.env.MANIFEST_URL_1 || DEFAULT_PENGU_BASE
-      ];
+      const MANIFEST_URLS = [penguBase()];
 
       // Try all APIs in parallel from backend with timeout
       const promises = MANIFEST_URLS.map(baseUrl => {
         // Stremio API: append /stream/{type}/{id}.json to base URL (remove /manifest.json if present)
         const cleanBase = baseUrl.replace('/manifest.json', '');
-        const fullUrl = `${cleanBase}/stream/${type}/${id}${type === 'series' ? `:${season}:${episode}` : ''}.json`;
+        const streamId = type === 'series'
+          ? `${encodeURIComponent(id)}:${encodeURIComponent(season)}:${encodeURIComponent(episode)}`
+          : encodeURIComponent(id);
+        const fullUrl = `${cleanBase}/stream/${type}/${streamId}.json`;
         console.log(`Fetching streams from: ${fullUrl}`);
-        
+
         return Promise.race([
           fetch(fullUrl, { signal: AbortSignal.timeout(15000) })
             .then(r => {
@@ -266,11 +264,61 @@ app.get('/api/epg/current', async (c) => {
 
       console.log('Starting parallel fetches for', MANIFEST_URLS.length, 'manifests');
       const results = await Promise.allSettled(promises);
-      let allStreams = results
+      let allStreams: any[] = results
         .filter(r => r.status === 'fulfilled')
         .map(r => r.value as unknown[])
         .flat();
-      
+
+      // Fetch additional results from AIOStreams
+      const aioManifestUrl = process.env.AIOSTREAMS_MANIFEST_URL?.trim();
+
+      if (aioManifestUrl) {
+        try {
+          const aioBase = aioManifestUrl
+            .replace(/\/manifest\.json(?:\?.*)?$/i, '')
+            .replace(/\/+$/, '');
+
+          const aioId = type === 'series'
+            ? `${encodeURIComponent(id)}:${encodeURIComponent(season)}:${encodeURIComponent(episode)}`
+            : encodeURIComponent(id);
+
+          const aioUrl = `${aioBase}/stream/${type}/${aioId}.json`;
+
+          const aioResponse = await fetch(aioUrl, {
+            signal: AbortSignal.timeout(15000)
+          });
+
+          if (aioResponse.ok) {
+            const aioData = await aioResponse.json();
+            const aioResults = Array.isArray(aioData?.streams)
+              ? aioData.streams
+              : [];
+
+            allStreams.push(
+              ...aioResults.map((stream: any) => {
+                const streamUrl = stream.url || stream.externalUrl || '';
+                const isDirectMedia =
+                  typeof streamUrl === 'string' &&
+                  /\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|ogg)(?:[?#]|$)/i.test(streamUrl);
+
+                return {
+                  ...stream,
+                  url: streamUrl,
+                  source: 'AIOStreams',
+                  isIframe: stream.isIframe ?? !isDirectMedia
+                };
+              })
+            );
+
+            console.log(`AIOStreams returned ${aioResults.length} results`);
+          } else {
+            console.warn('AIOStreams response:', aioResponse.status);
+          }
+        } catch (err) {
+          console.error('AIOStreams request failed:', err);
+        }
+      }
+
       // For live TV, keep all streams including sports/channels
       // For movies, filter out sports/channels
       if (type === 'movie') {
@@ -283,22 +331,30 @@ app.get('/api/epg/current', async (c) => {
 
       // Filter for viable streams only - prioritize iframe sources and direct playable URLs
       const viableStreams = allStreams.filter(stream => {
-        const url = stream.url || stream.externalUrl || '';
-        const title = (stream.title || stream.name || '').toLowerCase();
-        // FrameXTV is no longer supported
+        const url =
+          typeof stream.url === 'string'
+            ? stream.url
+            : typeof stream.externalUrl === 'string'
+              ? stream.externalUrl
+              : '';
+
+        if (!/^https?:\/\//i.test(url)) return false;
+
         if (isBlockedUrl(url)) return false;
-        // Skip torrents and magnet links
-        if (url.includes('torrent') || url.includes('magnet')) return false;
-        // Prioritize iframe-based sources (work without CORS issues)
+
+        if (/torrent|magnet/i.test(url)) return false;
+
         if (url.includes('pengu.uk/play')) return true;
-        // Allow m3u8 and mp4 (including from MovieBox/hakunaymatata)
-        if (url.includes('.m3u8') || url.includes('.mp4')) {
+
+        if (/\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|ogg)(?:[?#]|$)/i.test(url)) {
           return true;
         }
-        // Skip everything else that's just generic URLs without clear format
+
+        // Allow valid HTTP(S) streams returned by AIOStreams
+        if (stream.source === 'AIOStreams') return true;
+
         return false;
       });
-
       // Deduplicate by URL and name, prioritize direct streams over iframe redirects
       const seen = new Set<string>();
       const deduped = viableStreams.sort((a, b) => {
@@ -328,54 +384,54 @@ app.get('/api/epg/current', async (c) => {
         const bPengu = bUrl.includes('pengu.uk/play');
         const aCinema = aUrl.includes('cinemaos.tech');
         const bCinema = bUrl.includes('cinemaos.tech');
-        
+
         // CinemaOS first
         if (aCinema !== bCinema) return aCinema ? -1 : 1;
         // Then Pengu
         if (aPengu !== bPengu) return aPengu ? -1 : 1;
         return 0;
       });
-      
-      const providerStreams = tmdbId
-  ? type === 'series'
-    ? [
-        {
-          title: 'FlaxMovies',
-          name: 'FlaxMovies',
-          url: `https://flaxmovies.xyz/embed/tv/${tmdbId}/${season}/${episode}`,
-          isIframe: true,
-          type: 'iframe'
-        },
-        {
-          title: 'VidCine',
-          name: 'VidCine',
-          url: `https://player.vidcine.net/embed/tv/${tmdbId}/${season}/${episode}`,
-          isIframe: true,
-          type: 'iframe'
-        }
-      ]
-    : [
-        {
-          title: 'FlaxMovies',
-          name: 'FlaxMovies',
-          url: `https://flaxmovies.xyz/embed/movie/${tmdbId}`,
-          isIframe: true,
-          type: 'iframe'
-        },
-        {
-          title: 'VidCine',
-          name: 'VidCine',
-          url: `https://player.vidcine.net/embed/movie/${tmdbId}`,
-          isIframe: true,
-          type: 'iframe'
-        }
-      ]
-  : [];
 
-return c.json({
-  streams: [...providerStreams, ...sorted],
-  success: true
-});
+      const providerStreams = tmdbId
+        ? type === 'series'
+          ? [
+            {
+              title: 'FlaxMovies',
+              name: 'FlaxMovies',
+              url: `https://flaxmovies.xyz/embed/tv/${tmdbId}/${season}/${episode}`,
+              isIframe: true,
+              type: 'iframe'
+            },
+            {
+              title: 'VidCine',
+              name: 'VidCine',
+              url: `https://player.vidcine.net/embed/tv/${tmdbId}/${season}/${episode}`,
+              isIframe: true,
+              type: 'iframe'
+            }
+          ]
+          : [
+            {
+              title: 'FlaxMovies',
+              name: 'FlaxMovies',
+              url: `https://flaxmovies.xyz/embed/movie/${tmdbId}`,
+              isIframe: true,
+              type: 'iframe'
+            },
+            {
+              title: 'VidCine',
+              name: 'VidCine',
+              url: `https://player.vidcine.net/embed/movie/${tmdbId}`,
+              isIframe: true,
+              type: 'iframe'
+            }
+          ]
+        : [];
+
+      return c.json({
+        streams: [...providerStreams, ...sorted],
+        success: true
+      });
     } catch (err) {
       console.error('Stream search error:', err);
       return c.json({ error: 'Failed to search streams', streams: [] }, 500);
@@ -441,34 +497,6 @@ return c.json({
     }
   });
 
-  // TMDB details endpoint - get IMDb ID from TMDB ID
-  app.get('/api/tmdb/details/:id/:type', async (c) => {
-    try {
-      const id = c.req.param('id');
-      const type = c.req.param('type'); // 'movie' or 'tv'
-      
-      const TMDB_KEY = process.env.TMDB_API_KEY;
-      if (!TMDB_KEY) {
-        return c.json({ error: 'TMDB not configured' }, 500);
-      }
-
-      // Get external IDs (which includes IMDb ID)
-      const res = await fetch(
-        `https://api.themoviedb.org/3/${type}/${id}/external_ids?api_key=${TMDB_KEY}`
-      );
-
-      if (!res.ok) {
-        return c.json({ error: 'Failed to fetch TMDB details' }, 500);
-      }
-
-      const data = await res.json();
-      return c.json({ imdb_id: data.imdb_id, ...data });
-    } catch (err) {
-      console.error('TMDB details error:', err);
-      return c.json({ error: 'Failed to fetch details' }, 500);
-    }
-  });
-
 
   // Tell the player what a Pengu URL really serves (HTML page, video file, HLS, audio/download)
   app.get('/api/resolve', async (c) => {
@@ -489,18 +517,18 @@ return c.json({
 
   // Video proxy with range request support
   const videoCache = new Map<string, { data: ArrayBuffer; ts: number }>();
-  
+
   app.get('/api/video', async (c) => {
     try {
       const url = c.req.query('url');
       const range = c.req.header('range');
-      
+
       if (!url) return c.json({ error: 'URL required' }, 400);
 
       const cacheKey = url;
       const cached = videoCache.get(cacheKey);
       const now = Date.now();
-      
+
       // Cache for 10 minutes
       if (cached && now - cached.ts < 600000) {
         const data = cached.data;
