@@ -31,6 +31,7 @@ interface Ring extends Point {
     canvas.remove();
     return;
   }
+  const context: CanvasRenderingContext2D = ctx;
 
   const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const mouse: Point = { x: -999, y: -999 };
@@ -46,7 +47,7 @@ interface Ring extends Point {
     h = window.innerHeight;
     canvas.width = w * d;
     canvas.height = h * d;
-    ctx.setTransform(d, 0, 0, d, 0, 0);
+    context.setTransform(d, 0, 0, d, 0, 0);
 
     const count = Math.min(150, Math.round((w * h) / 11000));
     dots = Array.from({ length: count }, (): Particle => ({
@@ -64,25 +65,25 @@ interface Ring extends Point {
   }
 
   function line(a: Point, b: Point, alpha: number): void {
-    ctx.strokeStyle = `rgba(150,140,255,${alpha})`;
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
+    context.strokeStyle = `rgba(150,140,255,${alpha})`;
+    context.beginPath();
+    context.moveTo(a.x, a.y);
+    context.lineTo(b.x, b.y);
+    context.stroke();
   }
 
   function draw(): void {
-    ctx.clearRect(0, 0, w, h);
+    context.clearRect(0, 0, w, h);
     if (mouse.x > -999) {
       glow.x += (mouse.x - glow.x) * 0.08;
       glow.y += (mouse.y - glow.y) * 0.08;
     }
 
-    const gradient = ctx.createRadialGradient(glow.x, glow.y, 0, glow.x, glow.y, 320);
+    const gradient = context.createRadialGradient(glow.x, glow.y, 0, glow.x, glow.y, 320);
     gradient.addColorStop(0, 'rgba(139,92,246,.28)');
     gradient.addColorStop(1, 'rgba(139,92,246,0)');
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, w, h);
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, w, h);
 
     dots.forEach((particle, index) => {
       const mx = particle.x - mouse.x;
@@ -108,20 +109,20 @@ interface Ring extends Point {
         if (separation < 100) line(particle, other, (1 - separation / 100) * 0.3);
       }
 
-      ctx.fillStyle = `hsl(${particle.hue} 90% 70%)`;
-      ctx.beginPath();
-      ctx.arc(particle.x, particle.y, particle.r, 0, Math.PI * 2);
-      ctx.fill();
+      context.fillStyle = `hsl(${particle.hue} 90% 70%)`;
+      context.beginPath();
+      context.arc(particle.x, particle.y, particle.r, 0, Math.PI * 2);
+      context.fill();
     });
 
     rings = rings.filter((ring) => ring.a > 0.02);
     rings.forEach((ring) => {
       ring.size += 7;
       ring.a *= 0.94;
-      ctx.strokeStyle = `rgba(34,211,238,${ring.a})`;
-      ctx.beginPath();
-      ctx.arc(ring.x, ring.y, ring.size, 0, Math.PI * 2);
-      ctx.stroke();
+      context.strokeStyle = `rgba(34,211,238,${ring.a})`;
+      context.beginPath();
+      context.arc(ring.x, ring.y, ring.size, 0, Math.PI * 2);
+      context.stroke();
     });
   }
 
