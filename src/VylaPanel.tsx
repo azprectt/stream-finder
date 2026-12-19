@@ -126,7 +126,12 @@ function normalizeDownloads(value: unknown): VylaDownload[] {
 
 function mergeDownloads(current: VylaDownload[], incoming: unknown): VylaDownload[] {
   const seen = new Set(current.map(item => item.url));
-  return [...normalizeDownloads(incoming).filter(item => !seen.has(item.url)), ...current];
+  const added = normalizeDownloads(incoming).filter(item => {
+    if (seen.has(item.url)) return false;
+    seen.add(item.url);
+    return true;
+  });
+  return [...added, ...current];
 }
 
 const panelStyle: React.CSSProperties = {
@@ -278,6 +283,7 @@ export function VylaPanel({ mediaId, mediaType, season, episode, onPlay }: VylaP
     if (!hasId) {
       setStreams([]);
       setFailures([]);
+      setBusy(current => current === 'streams' ? null : current);
       return;
     }
 
