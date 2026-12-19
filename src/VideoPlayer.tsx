@@ -348,7 +348,6 @@ export function VideoPlayer({
         aspectRatio: isFullscreen ? 'auto' : '16 / 9',
         width: isFullscreen ? '100vw' : '100%',
         height: isFullscreen ? '100vh' : 'auto',
-        minHeight: isFullscreen ? '100vh' : undefined,
         border: isFullscreen ? 'none' : '1px solid var(--line)'
       }}
     >
