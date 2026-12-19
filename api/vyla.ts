@@ -26,7 +26,6 @@ interface VylaDownload extends DownloadResult {
 interface VylaSDKRuntime extends VylaSDK {
   getSources(excludeDisabled?: boolean, dedicated?: boolean | null): VylaSource[];
   getEmbeds(options?: EmbedOptions): VylaEmbed[];
-  getEmbedUrls(id: string | number, season?: number | null, episode?: number | null, options?: EmbedOptions): Array<{ key: string; label: string; ads?: boolean; url: string }>;
   getDownload(key: string, id: string | number, season?: number | null, episode?: number | null, clientIP?: string | null): Promise<VylaDownload | VylaDownload[] | null>;
   getDownloads(
     id: string | number,
