@@ -1,16 +1,25 @@
+
 export const VYLA_FEATURES = {
   sourceCatalog: { disabled: false },
   downloadCatalog: { disabled: false },
   embedTemplateCatalog: { disabled: false },
-
-  // Temporarily enabled for testing
   embedUrlGeneration: { disabled: false },
   providerScraping: { disabled: false },
   streamResolution: { disabled: false },
   subtitleRetrieval: { disabled: false },
   thirdPartyDownloads: { disabled: false }
-};
+} as const;
 
-export function isVylaFeatureEnabled(feature) {
-  return VYLA_FEATURES[feature]?.disabled === false;
+export type VylaFeature = keyof typeof VYLA_FEATURES;
+
+export function isVylaFeatureEnabled(feature: VylaFeature): boolean {
+  return VYLA_FEATURES[feature].disabled === false;
+}
+
+export function disabledFeatureResponse(feature: VylaFeature) {
+  return {
+    disabled: false,
+    feature,
+    error: `Vyla feature "${feature}" is disabled in api/vyla-config.`
+  };
 }
