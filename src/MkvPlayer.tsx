@@ -208,14 +208,34 @@ export function MkvPlayer({ url, title, onError }: MkvPlayerProps) {
         }
 
         const workerScript = new URL('/libav/worker.js', window.location.origin).toString();
+        setStatus('Checking MKV decoder files…');
+        const workerCheck = await fetch(workerScript, {
+          method: 'GET',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(12000)
+        });
+        if (!workerCheck.ok) {
+          throw new Error(`MKV decoder worker failed to load (HTTP ${workerCheck.status}). Check that /libav/worker.js was published.`);
+        }
+        await workerCheck.body?.cancel();
+
+        const wasmCheck = await fetch(new URL('/libav/libav.wasm', window.location.origin), {
+          method: 'HEAD',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(12000)
+        });
+        if (!wasmCheck.ok) {
+          throw new Error(`MKV decoder binary failed to load (HTTP ${wasmCheck.status}). Check that /libav/libav.wasm was published.`);
+        }
+
         const workerBlob = new Blob(
           [`importScripts(${JSON.stringify(workerScript)});`],
           { type: 'application/javascript' }
         );
         workerUrl = URL.createObjectURL(workerBlob);
 
-        setStatus('Loading MKV decoder…');
-        remuxer = await makeRemuxer({
+        setStatus('Loading MKV decoder (up to 30 seconds)…');
+        const remuxerPromise = makeRemuxer({
           publicPath: new URL('/libav/', window.location.origin).toString(),
           workerUrl,
           bufferSize: 2500000,
@@ -225,7 +245,8 @@ export function MkvPlayer({ url, title, onError }: MkvPlayerProps) {
             const end = Math.min(offset + size, length) - 1;
             const response = await fetch(url, {
               headers: { Range: `bytes=${offset}-${end}` },
-              cache: 'no-store'
+              cache: 'no-store',
+              signal: AbortSignal.timeout(20000)
             });
             if (response.status !== 206) {
               throw new Error(`The stream server did not return the requested byte range (HTTP ${response.status}).`);
@@ -233,6 +254,20 @@ export function MkvPlayer({ url, title, onError }: MkvPlayerProps) {
             return response.arrayBuffer();
           }
         });
+        let decoderTimeout: number | undefined;
+        try {
+          remuxer = await Promise.race([
+            remuxerPromise,
+            new Promise<never>((_, reject) => {
+              decoderTimeout = window.setTimeout(
+                () => reject(new Error('MKV decoder initialization timed out. The decoder worker or WASM file did not respond.')),
+                30000
+              );
+            })
+          ]);
+        } finally {
+          if (decoderTimeout !== undefined) window.clearTimeout(decoderTimeout);
+        }
 
         const header = await remuxer.init();
         if (cancelled) return;
