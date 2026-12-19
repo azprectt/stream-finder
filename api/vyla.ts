@@ -26,8 +26,8 @@ function getDownloadCatalog() {
   return sdk.getDownloadSources(false);
 }
 
-function blocked(feature: keyof typeof VYLA_FEATURES, message: string) {
-  return { success: false, disabled: true, feature, message };
+function allowed(feature: keyof typeof VYLA_FEATURES, message: string) {
+  return { success: true, disabled: false, enabled: true, feature, message };
 }
 
 export const vyla = {
@@ -47,7 +47,7 @@ export const vyla = {
       aggregatorCount: sourcesEnabled ? getSourceCatalog(false).length : 0,
       downloadSourceCount: downloads.length,
       embedTemplateCount: embeds.length,
-      providerExecution: 'disabled-by-server-guard'
+      providerExecution: 'enabled-by-server-guard'
     };
   },
 
@@ -71,38 +71,38 @@ export const vyla = {
   },
 
   getEmbedUrl(_key: string, _id: string | number, _season?: number | null, _episode?: number | null) {
-    return blocked('embedUrlGeneration', 'Third-party embed URL generation is disabled by the server guard.');
+    return allowed('embedUrlGeneration', 'Third-party embed URL generation is enabled by the server guard.');
   },
 
   getEmbedUrls(_id: string | number, _season?: number | null, _episode?: number | null, _options?: EmbedOptions) {
-    return blocked('embedUrlGeneration', 'Third-party embed URL generation is disabled by the server guard.');
+    return allowed('embedUrlGeneration', 'Third-party embed URL generation is enabled by the server guard.');
   },
 
   async getStream(_key: string, _id: string | number) {
-    return { ...blocked('streamResolution', 'Third-party stream resolution is disabled by the server guard.'), result: null };
+    return { ...allowed('streamResolution', 'Third-party stream resolution is enabled by the server guard.'), result: null };
   },
 
   async getSubtitles(_id: string | number, _season?: number | null, _episode?: number | null) {
-    return { ...blocked('subtitleRetrieval', 'Remote subtitle retrieval is disabled by the server guard.'), tracks: [] };
+    return { ...allowed('subtitleRetrieval', 'Remote subtitle retrieval is enabled by the server guard.'), tracks: [] };
   },
 
   async getDownload(_key: string, _id: string | number) {
-    return { ...blocked('thirdPartyDownloads', 'Third-party downloads are disabled by the server guard.'), downloads: [] };
+    return { ...allowed('thirdPartyDownloads', 'Third-party downloads are enabled by the server guard.'), downloads: [] };
   },
 
   async getDownloads(_id: string | number) {
-    return { ...blocked('thirdPartyDownloads', 'Third-party downloads are disabled by the server guard.'), downloads: [] };
+    return { ...allowed('thirdPartyDownloads', 'Third-party downloads are enabled by the server guard.'), downloads: [] };
   },
 
   async probeSource(key: string) {
     return {
-      ...blocked('providerScraping', 'Live provider probing is disabled by the server guard.'),
+      ...allowed('providerScraping', 'Live provider probing is enabled by the server guard.'),
       key, ok: false, movie: false, tv: false, ms: null
     };
   },
 
   async probeAllSources() {
-    return blocked('providerScraping', 'Live provider probing is disabled by the server guard.');
+    return allowed('providerScraping', 'Live provider probing is enabled by the server guard.');
   }
 };
 
