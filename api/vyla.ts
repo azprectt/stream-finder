@@ -38,27 +38,9 @@ interface VylaSDKRuntime extends VylaSDK {
   ): Promise<VylaDownload[]>;
 }
 
-function normalizePenguManifest(value?: string): string | undefined {
-  const raw = value?.trim();
-  if (!raw) return undefined;
-  try {
-    const url = new URL(raw);
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
-    url.search = '';
-    url.hash = '';
-    url.pathname = url.pathname.replace(/\/+$/, '');
-    if (!url.pathname.toLowerCase().endsWith('/manifest.json')) {
-      url.pathname = `${url.pathname}/manifest.json`;
-    }
-    return url.toString();
-  } catch {
-    return undefined;
-  }
-}
-
 const sdkOptions = {
   tmdbApiKey: process.env.TMDB_API_KEY || undefined,
-  penguManifest: normalizePenguManifest(process.env.PENGU_MANIFEST || process.env.MANIFEST_URL_1),
+  penguManifest: process.env.PENGU_MANIFEST || undefined,
   febboxUiToken: process.env.FEBBOX_TOKEN || undefined,
   flareSolverrUrl: process.env.FLARESOLVERR_URL || undefined
 };
@@ -215,10 +197,6 @@ export const vyla = {
         sourceCatalog: true, downloadCatalog: typeof sdk.getDownloadSources === 'function', embedTemplates: true,
         embedUrlGeneration: true, providerScraping: true, streamResolution: true,
         subtitleRetrieval: true, downloads: true, sourceHealth: true
-      },
-      configuration: {
-        tmdbApiKeyConfigured: Boolean(sdkOptions.tmdbApiKey),
-        penguManifestConfigured: Boolean(sdkOptions.penguManifest)
       },
       sdkMethods: {
         getEmbedUrl: typeof sdk.getEmbedUrl === 'function',
