@@ -513,6 +513,42 @@ const providerStreams = [
     }
   });
 
+  // Popular and trending movies / TV for the Stream Finder homepage
+  app.get('/api/tmdb/popular', async (c) => {
+    try {
+      const TMDB_KEY = process.env.TMDB_API_KEY;
+      if (!TMDB_KEY) return c.json({ results: [] });
+
+      const [movieResponse, tvResponse] = await Promise.all([
+        fetch(`https://api.themoviedb.org/3/movie/popular?api_key=${TMDB_KEY}&language=en-US&page=1`),
+        fetch(`https://api.themoviedb.org/3/tv/popular?api_key=${TMDB_KEY}&language=en-US&page=1`)
+      ]);
+
+      if (!movieResponse.ok || !tvResponse.ok) {
+        throw new Error('TMDB popular titles request failed');
+      }
+
+      const [movies, series] = await Promise.all([
+        movieResponse.json(),
+        tvResponse.json()
+      ]);
+
+      const results = [
+        ...(movies.results || []).map((item: any) => ({ ...item, media_type: 'movie' })),
+        ...(series.results || []).map((item: any) => ({ ...item, media_type: 'tv' }))
+      ]
+        .filter((item: any) => !!item.poster_path)
+        .sort((a: any, b: any) => (b.popularity || 0) - (a.popularity || 0))
+        .slice(0, 8);
+
+      c.header('Cache-Control', 'public, max-age=900, s-maxage=900');
+      return c.json({ results });
+    } catch (err) {
+      console.error('TMDB popular titles error:', err);
+      return c.json({ results: [] }, 502);
+    }
+  });
+
   // Get TMDB details with external IDs (IMDb)
   app.get('/api/tmdb/details/:id/:type', async (c) => {
     try {
@@ -539,6 +575,51 @@ const providerStreams = [
     } catch (err) {
       console.error('TMDB details error:', err);
       return c.json({ error: 'Failed to fetch details' }, 500);
+    }
+  });
+
+  // AniList anime search endpoint. Anime IDs returned here are AniList media IDs.
+  app.get('/api/anilist/search', async (c) => {
+    try {
+      const query = c.req.query('q')?.trim();
+      if (!query) return c.json({ error: 'Missing search query', results: [] }, 400);
+
+      const response = await fetch('https://graphql.anilist.co', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify({
+          query: `query ($search: String!) {
+            Page(page: 1, perPage: 6) {
+              media(search: $search, type: ANIME, isAdult: false, sort: SEARCH_MATCH) {
+                id
+                title { english romaji native }
+                coverImage { medium }
+                startDate { year }
+                format
+                episodes
+              }
+            }
+          }`,
+          variables: { search: query }
+        }),
+        signal: AbortSignal.timeout(12000)
+      });
+
+      if (!response.ok) {
+        console.error('AniList search failed:', response.status, response.statusText);
+        return c.json({ error: 'AniList search failed', results: [] }, 502);
+      }
+
+      const data = await response.json();
+      const results = data?.data?.Page?.media || [];
+      c.header('Cache-Control', 'public, max-age=300, s-maxage=300');
+      return c.json({ results });
+    } catch (err) {
+      console.error('AniList search error:', err);
+      return c.json({ error: 'AniList search unavailable', results: [] }, 502);
     }
   });
 
