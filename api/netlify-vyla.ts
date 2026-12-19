@@ -4,10 +4,14 @@ const router = createVylaRouter();
 
 export const handler = async (event: any) => {
   try {
-    const path = (event.path || '/').replace(
-      /^\/\.netlify\/functions\/vyla/,
+    const rawPath = event.path || '/';
+    // Netlify may expose either the rewritten function path or the original
+    // public redirect path. Normalize both to the Hono router's route paths.
+    const path = rawPath.replace(
+      /^\/(?:\.netlify\/functions\/vyla|api\/vyla)(?=\/|$)/,
       ''
     ) || '/';
+    const routePath = path === '/' ? '/status' : path;
     const query = event.rawQuery ? `?${event.rawQuery}` : '';
     const host = event.headers?.['x-forwarded-host'] || event.headers?.host || 'localhost';
     const protocol = event.headers?.['x-forwarded-proto'] || 'https';
@@ -21,7 +25,7 @@ export const handler = async (event: any) => {
         : event.body;
     }
 
-    const request = new Request(`${protocol}://${host}${path}${query}`, {
+    const request = new Request(`${protocol}://${host}${routePath}${query}`, {
       method,
       headers,
       ...(body && method !== 'GET' && method !== 'HEAD' ? { body } : {})
