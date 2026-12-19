@@ -284,7 +284,7 @@ export default function App() {
         if (active && Array.isArray(data.results)) {
           setPopularItems(data.results.filter((item: TMDBResult) =>
             (item.media_type === 'movie' || item.media_type === 'tv') && !!item.poster_path
-          ).slice(0, 8));
+          ).slice(0, 12));
         }
       })
       .catch((error) => console.warn('Could not load popular TMDB titles:', error))
