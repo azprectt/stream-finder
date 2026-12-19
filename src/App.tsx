@@ -3,7 +3,6 @@ import HLS from 'hls.js';
 import { VideoPlayer } from './VideoPlayer';
 import { PPV_STREAMS } from './ppvData';
 
-const heroBackground = new URL('../portal-hero.webp', import.meta.url).href;
 
 interface Stream {
   title?: string;
@@ -689,7 +688,7 @@ useEffect(() => {
           <>
             <section className="home-hero">
               <div className="hero-visual" aria-hidden="true">
-                <img className="hero-portal-image" src={heroBackground} alt="" />
+                
               </div>
               <div className="hero-copy">
                 <div className="hero-eyebrow"><span /> STREAM FINDER</div>
