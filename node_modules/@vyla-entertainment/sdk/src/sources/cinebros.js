@@ -1,0 +1,159 @@
+import { USER_AGENT, getTmdbMetadata, resolveTmdbKey } from '../utils/helpers.js';
+
+const BASE_URL = 'https://cinebros.net';
+
+const HEADERS = {
+    'User-Agent': USER_AGENT,
+    Accept: '*/*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    Origin: BASE_URL,
+    Referer: `${BASE_URL}/`,
+};
+
+const PLAYBACK_HEADERS = {
+    'User-Agent': USER_AGENT,
+    Referer: `${BASE_URL}/`,
+    Origin: BASE_URL,
+};
+
+function parseJsonStream(text) {
+    if (!text) return [];
+    const items = [];
+    let depth = 0;
+    let inString = false;
+    let escape = false;
+    let startIndex = -1;
+
+    for (let i = 0; i < text.length; i++) {
+        const char = text[i];
+        if (escape) {
+            escape = false;
+            continue;
+        }
+        if (char === '\\') {
+            escape = true;
+            continue;
+        }
+        if (char === '"') {
+            inString = !inString;
+            continue;
+        }
+        if (!inString) {
+            if (char === '{') {
+                if (depth === 0) startIndex = i;
+                depth++;
+            } else if (char === '}') {
+                depth--;
+                if (depth === 0 && startIndex !== -1) {
+                    const chunk = text.slice(startIndex, i + 1);
+                    try {
+                        items.push(JSON.parse(chunk));
+                    } catch { }
+                    startIndex = -1;
+                }
+            }
+        }
+    }
+    return items;
+}
+
+function getStreamScore(item) {
+    let score = 0;
+    const qMatch = String(item.quality || '').match(/\d+/);
+    if (qMatch) score += parseInt(qMatch[0], 10);
+    if (item.url && item.url.includes('/stream/')) score += 10000;
+    if (item.url && item.url.includes('blob=')) score -= 5000;
+    return score;
+}
+
+export async function getStream(args) {
+    const { id, s, e, sdk } = args || {};
+    if (!id) return null;
+
+    const isTv = s != null && e != null;
+    const apiKey = resolveTmdbKey(args, sdk);
+    const meta = await getTmdbMetadata(id, isTv, apiKey).catch(() => null);
+
+    const title = args?.title || meta?.title || '';
+    const year = args?.year || meta?.year || '';
+    const runtime = args?.runtime || meta?.runtime || (isTv ? '24' : '90');
+
+    const params = new URLSearchParams({
+        tmdbId: String(id),
+        type: isTv ? 'tv' : 'movie',
+        title: title || String(id),
+    });
+
+    if (isTv) {
+        params.set('seasonId', String(s || 1));
+        params.set('episodeId', String(e || 1));
+    }
+
+    if (year) params.set('year', String(year));
+    if (runtime) params.set('runtime', String(runtime));
+
+    const referer = isTv
+        ? `${BASE_URL}/watch/tv/${id}/${s || 1}/${e || 1}`
+        : `${BASE_URL}/watch/movie/${id}`;
+
+    const targetUrl = `${BASE_URL}/api/streams?${params.toString()}`;
+
+    try {
+        const res = await fetch(targetUrl, {
+            headers: {
+                ...HEADERS,
+                Referer: referer,
+            },
+            signal: AbortSignal.timeout(args?.config?.timeout || 25000),
+        });
+
+        if (!res.ok) return null;
+        const text = await res.text();
+        const items = parseJsonStream(text);
+
+        const allUrls = [];
+        const seen = new Set();
+
+        for (const item of items) {
+            const streamUrl = item?.url;
+            if (!streamUrl || typeof streamUrl !== 'string' || !streamUrl.startsWith('http')) {
+                continue;
+            }
+            if (seen.has(streamUrl)) continue;
+            seen.add(streamUrl);
+
+            let quality = 'Auto';
+            if (item.quality) {
+                const qStr = String(item.quality).trim();
+                quality = /^\d+$/.test(qStr) ? `${qStr}p` : qStr;
+            }
+
+            const serverLabel = item.name ? `CineBros - ${item.name}` : `CineBros (${quality})`;
+            const type = item.type || (streamUrl.includes('.m3u8') || streamUrl.includes('/stream/')
+                ? 'hls'
+                : streamUrl.includes('.mpd')
+                    ? 'dash'
+                    : 'mp4');
+
+            allUrls.push({
+                url: streamUrl,
+                server: serverLabel,
+                quality,
+                type,
+                headers: PLAYBACK_HEADERS,
+            });
+        }
+
+        if (!allUrls.length) return null;
+
+        allUrls.sort((a, b) => getStreamScore(b) - getStreamScore(a));
+
+        return {
+            url: allUrls[0].url,
+            headers: allUrls[0].headers,
+            allUrls,
+        };
+    } catch {
+        return null;
+    }
+}

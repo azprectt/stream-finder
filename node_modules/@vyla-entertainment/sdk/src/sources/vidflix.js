@@ -1,0 +1,96 @@
+import { fetchJson, USER_AGENT } from '../utils/helpers.js';
+
+const BASE_URL = 'https://player.vidflix.club';
+const PLAYER_KEY = 'f3b72e73c80c9a996574379798703796a1936efa3516a7105cb0e43048b46b5a';
+
+const PLAYBACK_HEADERS = {
+    'User-Agent': USER_AGENT,
+    Referer: `${BASE_URL}/`,
+    Origin: BASE_URL,
+};
+
+const SERVERS = [
+    { key: 'p9fx', label: 'Vertex' },
+    { key: 'b4tz', label: 'Beta' },
+    { key: 'w7dn', label: 'Nebula' },
+    { key: 'vjej', label: 'Vega' },
+];
+
+export async function getStream(args) {
+    const { id, s, e } = args || {};
+    if (!id) return null;
+
+    const isTv = s != null && e != null;
+    const path = isTv
+        ? `/api/vidora/v1/tv/${id}/${s}/${e}`
+        : `/api/vidora/v1/movie/${id}`;
+
+    const referer = isTv
+        ? `${BASE_URL}/tv/${id}/${s}/${e}`
+        : `${BASE_URL}/movie/${id}`;
+
+    const headers = {
+        'User-Agent': USER_AGENT,
+        Accept: '*/*',
+        'Accept-Language': 'en-US,en;q=0.9',
+        Referer: referer,
+        Origin: BASE_URL,
+        'x-player-key': PLAYER_KEY,
+    };
+
+    const responses = await Promise.allSettled(
+        SERVERS.map(async (server) => {
+            const data = await fetchJson(`${BASE_URL}${path}?source=${server.key}`, {
+                headers,
+                signal: AbortSignal.timeout(args?.config?.timeout || 25000),
+            });
+            return { server, data };
+        })
+    );
+
+    const allUrls = [];
+    const seen = new Set();
+
+    for (const res of responses) {
+        if (res.status !== 'fulfilled' || !res.value?.data?.result) continue;
+        const { server, data } = res.value;
+        const sources = Array.isArray(data.sources) ? data.sources : [];
+
+        for (const sourceItem of sources) {
+            if (Array.isArray(sourceItem.qualities) && sourceItem.qualities.length > 0) {
+                for (const q of sourceItem.qualities) {
+                    if (!q?.url || seen.has(q.url)) continue;
+                    seen.add(q.url);
+                    const qLabel = q.height ? `${q.height}p` : 'Auto';
+                    allUrls.push({
+                        url: q.url,
+                        server: `VidFlix - ${server.label} (${qLabel})`,
+                        quality: qLabel,
+                        type: q.url.includes('.mpd') ? 'dash' : (q.url.includes('.m3u8') ? 'hls' : 'mp4'),
+                        headers: PLAYBACK_HEADERS,
+                    });
+                }
+            }
+
+            const streamUrl = sourceItem.url;
+            if (streamUrl && typeof streamUrl === 'string' && streamUrl.startsWith('http') && !seen.has(streamUrl)) {
+                seen.add(streamUrl);
+                allUrls.push({
+                    url: streamUrl,
+                    server: `VidFlix - ${server.label}`,
+                    quality: 'Auto',
+                    type: streamUrl.includes('.mpd') ? 'dash' : (streamUrl.includes('.m3u8') ? 'hls' : 'mp4'),
+                    headers: PLAYBACK_HEADERS,
+                });
+            }
+        }
+    }
+
+    if (!allUrls.length) return null;
+
+    return {
+        url: allUrls[0].url,
+        headers: allUrls[0].headers,
+        allUrls,
+    };
+}

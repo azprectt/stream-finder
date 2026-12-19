@@ -100,7 +100,7 @@ export function createVylaRouter() {
   router.get('/resolve/:id', async (c) => {
     const id = requireId(c.req.param('id'));
     const { season, episode, mediaType } = episodeArgs(c);
-    const result = await vyla.resolveAllStreams(id, season, episode);
+    const result = await vyla.resolveAllStreams(id, season, episode, mediaType);
     return c.json({ ...result, mediaType, success: true });
   });
 
@@ -109,8 +109,8 @@ export function createVylaRouter() {
     if (!sourceKeyPattern.test(key)) return c.json({ success: false, error: 'Invalid source key.' }, 400);
 
     const id = requireId(c.req.param('id'));
-    const { season, episode } = episodeArgs(c);
-    const stream = await vyla.getStream(key, id, season, episode);
+    const { season, episode, mediaType } = episodeArgs(c);
+    const stream = await vyla.getStream(key, id, season, episode, undefined, mediaType);
     return c.json({ stream, success: true });
   });
 

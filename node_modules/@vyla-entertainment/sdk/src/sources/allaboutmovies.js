@@ -1,0 +1,81 @@
+import { USER_AGENT } from '../utils/helpers.js';
+
+const BASE_URL = 'https://allaboutmovies.pages.dev';
+
+const API_HEADERS = {
+    Accept: 'application/json',
+    'User-Agent': USER_AGENT,
+    Referer: `${BASE_URL}/`,
+};
+
+const PLAYBACK_HEADERS = {
+    'User-Agent': USER_AGENT,
+};
+
+function buildApiUrl(id, s, e) {
+    if (s != null && e != null) {
+        return `${BASE_URL}/api/scrape/tv/${id}/${s}/${e}`;
+    }
+    return `${BASE_URL}/api/scrape/movie/${id}`;
+}
+
+function normalizeQuality(q) {
+    if (!q || q === 'Auto') return 'Auto';
+    const str = String(q).trim();
+    return /^\d+$/.test(str) ? `${str}p` : str;
+}
+
+export async function getStream(args) {
+    const { id, s, e, config } = args || {};
+    if (!id) return null;
+
+    const url = buildApiUrl(id, s, e);
+
+    try {
+        const res = await fetch(url, {
+            headers: API_HEADERS,
+            signal: AbortSignal.timeout(config?.timeout || 25000),
+        });
+
+        if (!res.ok) return null;
+
+        const data = await res.json();
+        if (!data || !Array.isArray(data.servers)) return null;
+
+        const readyServers = data.servers.filter(
+            srv => srv.status === 'ready' && typeof srv.url === 'string' && srv.url.startsWith('http')
+        );
+
+        if (!readyServers.length) return null;
+
+        const allUrls = [];
+        const seen = new Set();
+
+        for (const srv of readyServers) {
+            if (seen.has(srv.url)) continue;
+            seen.add(srv.url);
+
+            const quality = normalizeQuality(srv.quality);
+            const type = srv.type || (srv.url.includes('.m3u8') ? 'hls' : srv.url.includes('.mpd') ? 'dash' : 'mp4');
+            const serverName = srv.name || srv.key || 'Server';
+
+            allUrls.push({
+                url: srv.url,
+                server: `AllAboutMovies - ${serverName}`,
+                quality,
+                type,
+                headers: PLAYBACK_HEADERS,
+            });
+        }
+
+        if (!allUrls.length) return null;
+
+        return {
+            url: allUrls[0].url,
+            headers: allUrls[0].headers,
+            allUrls,
+        };
+    } catch {
+        return null;
+    }
+}

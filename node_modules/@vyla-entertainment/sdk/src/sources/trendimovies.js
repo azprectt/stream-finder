@@ -1,0 +1,187 @@
+import { USER_AGENT, fetchText } from '../utils/helpers.js';
+
+const BASE = 'https://trendimovies.com';
+
+const HEADERS = {
+    'User-Agent': USER_AGENT,
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+    Referer: `${BASE}/`,
+};
+
+const PLAYBACK_HEADERS = {
+    'User-Agent': USER_AGENT,
+    Referer: `${BASE}/`,
+};
+
+function deepUnwrap(value) {
+    if (Array.isArray(value)) {
+        if (value.length === 2 && (value[0] === 0 || value[0] === 1)) {
+            return deepUnwrap(value[1]);
+        }
+        return value.map(deepUnwrap);
+    }
+    if (value && typeof value === 'object') {
+        return Object.fromEntries(
+            Object.entries(value).map(([k, v]) => [k, deepUnwrap(v)])
+        );
+    }
+    return value;
+}
+
+function detectFileType(url, item) {
+    const ext = item?.format || item?.extension || item?.ext || item?.type;
+    if (ext) return String(ext).toLowerCase().replace(/^\./, '');
+    const lower = String(url).toLowerCase();
+    if (lower.includes('.m3u8')) return 'hls';
+    if (lower.includes('.mpd')) return 'dash';
+    if (lower.includes('.mp4')) return 'mp4';
+    if (lower.includes('.avi')) return 'avi';
+    return 'mkv';
+}
+
+function qualityWeight(q) {
+    const s = String(q || '').toLowerCase();
+    if (s.includes('4k') || s.includes('2160')) return 2160;
+    const m = s.match(/\d+/);
+    return m ? parseInt(m[0], 10) : 0;
+}
+
+function toStreamLinks(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const links = [];
+
+    for (const item of raw) {
+        const url = item?.url ?? item?.file_url ?? item?.link;
+        if (!url || typeof url !== 'string' || !url.startsWith('http')) continue;
+        if (seen.has(url)) continue;
+        seen.add(url);
+
+        let quality = item.quality ?? item.resolution ?? 'Auto';
+        if (/^\d+$/.test(String(quality).trim())) {
+            quality = `${quality}p`;
+        }
+
+        const size = item.file_size ?? item.size ?? null;
+        const language = item.language ?? null;
+        const type = detectFileType(url, item);
+
+        let serverLabel = `TrendiMovies - ${quality}`;
+        if (language) serverLabel += ` (${language})`;
+        if (size) serverLabel += ` [${size}]`;
+
+        links.push({
+            url,
+            server: serverLabel,
+            quality,
+            type,
+            headers: PLAYBACK_HEADERS,
+        });
+    }
+
+    return links;
+}
+
+function parseAstroIslands(html) {
+    const results = [];
+    if (!html) return results;
+
+    const regex = /<astro-island[^>]*props="([^"]+)"/g;
+    let match;
+    while ((match = regex.exec(html)) !== null) {
+        try {
+            const decoded = match[1]
+                .replace(/&quot;/g, '"')
+                .replace(/&amp;/g, '&')
+                .replace(/&#39;/g, "'")
+                .replace(/&lt;/g, '<')
+                .replace(/&gt;/g, '>');
+
+            const unwrapped = deepUnwrap(JSON.parse(decoded));
+            if (unwrapped) results.push(unwrapped);
+        } catch { }
+    }
+    return results;
+}
+
+async function fetchMovieStreams(tmdbId, timeout) {
+    try {
+        const html = await fetchText(`${BASE}/movie/${tmdbId}`, {
+            headers: HEADERS,
+            signal: AbortSignal.timeout(timeout),
+        });
+
+        const islands = parseAstroIslands(html);
+        for (const island of islands) {
+            const raw = island?.links ?? island?.movie?.downloads ?? island?.downloads ?? island?.movie?.links;
+            const streams = toStreamLinks(raw);
+            if (streams.length) return streams;
+        }
+    } catch { }
+    return [];
+}
+
+async function fetchTvStreams(tmdbId, s, e, timeout) {
+    let html = null;
+    try {
+        html = await fetchText(`${BASE}/tv/${tmdbId}`, {
+            headers: HEADERS,
+            signal: AbortSignal.timeout(timeout),
+        });
+    } catch { }
+
+    if (!html) {
+        try {
+            html = await fetchText(`${BASE}/show/${tmdbId}`, {
+                headers: HEADERS,
+                signal: AbortSignal.timeout(timeout),
+            });
+        } catch { }
+    }
+
+    if (!html) return [];
+
+    const islands = parseAstroIslands(html);
+    let episodesBySeason = null;
+    let downloadsByEpisode = null;
+
+    for (const island of islands) {
+        episodesBySeason = island?.episodesBySeason ?? island?.show?.episodes ?? island?.episodes ?? episodesBySeason;
+        downloadsByEpisode = island?.downloadsByEpisode ?? island?.downloads ?? downloadsByEpisode;
+        if (episodesBySeason && downloadsByEpisode) break;
+    }
+
+    if (!episodesBySeason || !downloadsByEpisode) return [];
+
+    const seasonEpisodes = episodesBySeason[String(s)];
+    if (!Array.isArray(seasonEpisodes)) return [];
+
+    const ep = seasonEpisodes.find(item => String(item.episode_number) === String(e));
+    if (!ep || ep.id == null) return [];
+
+    const raw = downloadsByEpisode[String(ep.id)];
+    return toStreamLinks(raw);
+}
+
+export async function getStream(args) {
+    const { id, s, e } = args || {};
+    if (!id) return null;
+
+    const isTv = s != null && e != null;
+    const timeout = args?.config?.timeout || 25000;
+
+    const allUrls = isTv
+        ? await fetchTvStreams(id, s, e, timeout)
+        : await fetchMovieStreams(id, timeout);
+
+    if (!allUrls.length) return null;
+
+    allUrls.sort((a, b) => qualityWeight(b.quality) - qualityWeight(a.quality));
+
+    return {
+        url: allUrls[0].url,
+        headers: allUrls[0].headers,
+        allUrls,
+    };
+}

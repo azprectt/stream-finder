@@ -170,17 +170,21 @@ export const vyla = {
     id: string | number,
     season?: number | null,
     episode?: number | null,
-    clientIP?: string | null
+    clientIP?: string | null,
+    mediaType: MediaType = 'movie'
   ) {
-    return toSerializable(await sdk.getStream(key, id, season, episode, clientIP));
+    const tmdbId = await toTmdbId(id, mediaType);
+    return toSerializable(await sdk.getStream(key, tmdbId, season, episode, clientIP));
   },
 
   /** Resolve active provider scrapers concurrently, with bounded concurrency and per-source timeouts. */
   async resolveAllStreams(
     id: string | number,
     season?: number | null,
-    episode?: number | null
+    episode?: number | null,
+    mediaType: MediaType = 'movie'
   ) {
+    const tmdbId = await toTmdbId(id, mediaType);
     activateEveryConfiguredProvider();
     const sources = sdk.getSources(false);
     const streams: any[] = [];
@@ -195,7 +199,7 @@ export const vyla = {
 
         try {
           const response = await withTimeout(
-            sdk.getStream(source.key, id, season, episode),
+            sdk.getStream(source.key, tmdbId, season, episode),
             timeout
           );
           if (!response) continue;
