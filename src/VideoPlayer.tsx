@@ -120,7 +120,8 @@ export function VideoPlayer({
     const syncFullscreen = () => {
       const active =
         document.fullscreenElement === playerShellRef.current ||
-        document.fullscreenElement === iframeRef.current;
+        document.fullscreenElement === iframeRef.current ||
+        document.fullscreenElement === document.documentElement;
       setIsFullscreen(active || cssFullscreen);
       if (active) setCssFullscreen(false);
     };
@@ -138,7 +139,11 @@ export function VideoPlayer({
     }
 
     const activeElement = document.fullscreenElement;
-    if (activeElement === shell || activeElement === iframeRef.current) {
+    if (
+      activeElement === shell ||
+      activeElement === iframeRef.current ||
+      activeElement === document.documentElement
+    ) {
       try {
         await document.exitFullscreen();
       } catch (err) {
@@ -151,10 +156,14 @@ export function VideoPlayer({
     // browsers allow fullscreen on the iframe but reject its wrapper.
     const targets: Array<HTMLElement> = [shell];
     if (iframeRef.current) targets.push(iframeRef.current);
+    // Requesting the document root as a final native option can avoid browser
+    // quirks where a nested player element is refused despite fullscreen being
+    // allowed for the containing document.
+    if (document.documentElement) targets.push(document.documentElement);
     for (const target of targets) {
       if (typeof target.requestFullscreen !== 'function') continue;
       try {
-        await target.requestFullscreen();
+        await target.requestFullscreen({ navigationUI: 'hide' });
         setIsFullscreen(true);
         return;
       } catch (err) {
@@ -162,9 +171,8 @@ export function VideoPlayer({
       }
     }
 
-    // CSS fallback is only viewport-sized within the current document. A
-    // containing site iframe must itself grant fullscreen for browser-level
-    // fullscreen to work.
+    // This fallback fills the current document viewport. A parent website
+    // embedding this app must grant allow="fullscreen" for native fullscreen.
     setCssFullscreen(true);
     setIsFullscreen(true);
   };
@@ -331,11 +339,14 @@ export function VideoPlayer({
         position: cssFullscreen ? 'fixed' : 'relative',
         inset: cssFullscreen ? 0 : undefined,
         zIndex: cssFullscreen ? 2147483000 : undefined,
+        maxWidth: cssFullscreen ? '100vw' : undefined,
+        maxHeight: cssFullscreen ? '100vh' : undefined,
         overflow: 'hidden',
         background: '#000',
         aspectRatio: isFullscreen ? 'auto' : '16 / 9',
-        width: '100%',
-        height: isFullscreen ? '100dvh' : 'auto',
+        width: isFullscreen ? '100vw' : '100%',
+        height: isFullscreen ? '100vh' : 'auto',
+        minHeight: isFullscreen ? '100vh' : undefined,
         border: isFullscreen ? 'none' : '1px solid var(--line)'
       }}
     >
