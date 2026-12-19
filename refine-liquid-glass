@@ -1,0 +1,113 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const appPath = path.join('src', 'App.tsx');
+const cssSource = path.join('liquid-glass-index.css');
+const cssTarget = path.join('src', 'index.css');
+
+if (!fs.existsSync(appPath) || !fs.existsSync(cssSource)) {
+  throw new Error('Run this script from the Stream Finder project root after extracting this package there.');
+}
+
+let app = fs.readFileSync(appPath, 'utf8');
+const replaceOnce = (source, before, after, label) => {
+  const at = source.indexOf(before);
+  if (at < 0) throw new Error(`Could not find ${label}. No files have been changed.`);
+  if (source.indexOf(before, at + before.length) !== -1) {
+    throw new Error(`Found more than one ${label}. No files have been changed.`);
+  }
+  return source.slice(0, at) + after + source.slice(at + before.length);
+};
+
+// Confirm this is the version installed by the previous liquid-glass package.
+if (!app.includes('className="home-hero"') || !app.includes('className="player-layout"') || !app.includes('className="tv-button-icon"')) {
+  throw new Error('The previous liquid-glass layout was not detected. This refinement is intended for the already-installed version. No files have been changed.');
+}
+
+// Bring back the original Stream Finder clapperboard logo.
+app = replaceOnce(
+  app,
+  '<span className="icon">▶</span>',
+  '<span className="icon">🎬</span>',
+  'the current header logo'
+);
+
+// Replace the placeholder glyph with a true TV icon. CSS centers the icon and text independently.
+app = replaceOnce(
+  app,
+  '<span className="tv-button-icon">▣</span><span>TV</span>',
+  '<span className="tv-button-icon" aria-hidden="true">📺</span><span className="tv-button-label">TV</span>',
+  'the TV button icon'
+);
+
+// Inline mouse handlers were overriding the button's translateY centering and causing it to jump.
+app = replaceOnce(
+  app,
+  `          onMouseEnter={(e) => {
+            const btn = e.target as HTMLButtonElement;
+            btn.style.transform = 'scale(1.05)';
+          }}
+          onMouseLeave={(e) => {
+            const btn = e.target as HTMLButtonElement;
+            btn.style.transform = 'scale(1)';
+          }}
+`,
+  '',
+  'the TV button hover handlers'
+);
+
+// Give the centered top bar a little visual structure without inventing extra navigation actions.
+app = replaceOnce(
+  app,
+  `        <nav className="top-nav" aria-label="Main navigation">
+          <button type="button" aria-current={!tvMode ? 'page' : undefined} onClick={() => { setTvMode(false); setShowLiveTV(false); }}>
+            Movies
+          </button>
+        </nav>`,
+  `        <nav className="top-nav" aria-label="Main navigation">
+          <button type="button" aria-current={!tvMode ? 'page' : undefined} onClick={() => { setTvMode(false); setShowLiveTV(false); }}>
+            Movies
+          </button>
+          <span className="nav-context">{tvMode ? 'LIVE TV' : 'DISCOVER'}</span>
+        </nav>`,
+  'the centered navigation'
+);
+
+// Remove the generated portal background and use the existing TMDB poster artwork as a subtle visual cluster.
+app = replaceOnce(
+  app,
+  `              <img className="hero-art" src="/portal-hero.webp" alt="" aria-hidden="true" />
+              <div className="hero-copy">`,
+  `              <div className="hero-visual" aria-hidden="true">
+                <div className="visual-halo" />
+                {popularItems.slice(0, 3).map((item, index) => (
+                  <div className={\`visual-poster visual-poster-\${index + 1}\`} key={\`hero-\${item.media_type}-\${item.id}\`}>
+                    <img src={\`https://image.tmdb.org/t/p/w500\${item.poster_path}\`} alt="" loading="lazy" />
+                  </div>
+                ))}
+              </div>
+              <div className="hero-copy">`,
+  'the hero background image'
+);
+
+// Only after every expected change has succeeded, back up the files and write the update.
+const appBackup = `${appPath}.before-refine-liquid-glass.bak`;
+const cssBackup = `${cssTarget}.before-refine-liquid-glass.bak`;
+if (fs.existsSync(appBackup) || fs.existsSync(cssBackup)) {
+  throw new Error('A refinement backup already exists. No files have been changed; move or rename the existing backup before retrying.');
+}
+fs.copyFileSync(appPath, appBackup);
+if (fs.existsSync(cssTarget)) fs.copyFileSync(cssTarget, cssBackup);
+fs.writeFileSync(appPath, app, 'utf8');
+fs.copyFileSync(cssSource, cssTarget);
+
+// Remove the generated artwork so it cannot continue to be used by the site.
+for (const oldImage of [path.join('public', 'portal-hero.webp'), 'portal-hero.webp']) {
+  if (fs.existsSync(oldImage)) fs.rmSync(oldImage);
+}
+
+console.log('Liquid-glass refinement applied.');
+console.log('Restored the original animated background and 🎬 logo.');
+console.log('Kept the split Stream Sources player layout.');
+console.log('Shortened the top bar and corrected the TV button alignment.');
+console.log(`Backups saved as ${appBackup} and ${cssBackup}.`);
