@@ -1,103 +1,143 @@
 import VylaSDK from '@vyla-entertainment/sdk';
-import SOURCES, {
-  DEDICATED_SOURCES,
-  AGGREGATOR_SOURCES
-} from '@vyla-entertainment/sdk/src/config.js';
-import DOWNLOADS from '@vyla-entertainment/sdk/src/download_config.js';
-import EMBEDS from '@vyla-entertainment/sdk/src/embed_config.js';
 
-type EmbedFilter = boolean | { ads?: boolean | null } | undefined;
+/*
+ * Keep addon switches in one place.
+ *
+ * disabled: true  -> keep the addon listed, but do not run it.
+ * disabled: false -> marks the addon as enabled for a future implementation.
+ *
+ * Custom addons should be for media and files you own or are authorized to use.
+ */
+export const VYLA_ADDONS = {
+  sources: true,
+  downloads: true,
+  subtitles: true
+} as const;
+
+export const CUSTOM_DOWNLOAD_ADDONS: Array<{
+  key: string;
+  label: string;
+  disabled: boolean;
+  description: string;
+}> = [
+  {
+    key: 'my-media-library',
+    label: 'My Media Library',
+    disabled: false,
+    description: 'Placeholder for a personal or authorized media library.'
+  }
+];
 
 const sdk = new VylaSDK({
   tmdbApiKey: process.env.TMDB_API_KEY || undefined
 });
 
-/*
- * The complete SDK catalog is retained. Provider execution is deliberately
- * locked off: every source/download entry is exposed as a disabled placeholder.
- */
-const disabledSources = SOURCES.map((source: any) => ({
-  ...source,
-  disabled: false
-}));
+type EmbedOptions = boolean | { ads?: boolean | null } | undefined;
 
-const disabledDownloads = DOWNLOADS.map((source: any) => ({
-  ...source,
-  disabled: false
-}));
-
-function serializableSource(source: any) {
-  return {
-    ...source,
-    cdnHeaders: Array.isArray(source.cdnHeaders)
-      ? source.cdnHeaders.map((item: any) => ({
-          pattern: item.pattern instanceof RegExp
-            ? { source: item.pattern.source, flags: item.pattern.flags }
-            : item.pattern,
-          headers: item.headers
-        }))
-      : source.cdnHeaders,
-    disabled: false
-  };
+function toSerializable<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value, (_key, item) => {
+    if (item instanceof RegExp) {
+      return { __type: 'RegExp', source: item.source, flags: item.flags };
+    }
+    return item;
+  }));
 }
 
-function filterEmbeds(options?: EmbedFilter) {
-  if (options === undefined) return [...EMBEDS];
-  return sdk.getEmbeds(options);
+function getSourceCatalog(dedicated?: boolean | null) {
+  /*
+   * Use only the package's public SDK methods. The old /src/config.js deep
+   * imports are not exported by the installed package and caused Netlify's
+   * "Could not resolve" build errors.
+   */
+  if (dedicated === true) return sdk.getSources(false, true);
+  if (dedicated === false) return sdk.getSources(false, false);
+  return sdk.getSources(false);
+}
+
+function getDownloadCatalog() {
+  return sdk.getDownloadSources(false);
 }
 
 export const vyla = {
   status() {
+    const sources = getSourceCatalog();
+    const downloads = getDownloadCatalog();
+    const dedicated = getSourceCatalog(true);
+    const aggregators = getSourceCatalog(false);
+    const embeds = sdk.getEmbeds();
+
     return {
       installed: true,
-      version: '1.32.0',
-      sourceCount: disabledSources.length,
-      dedicatedCount: DEDICATED_SOURCES.length,
-      aggregatorCount: AGGREGATOR_SOURCES.length,
-      downloadSourceCount: disabledDownloads.length,
-      embedCount: EMBEDS.length,
-      scraperProvidersdisabled: false,
-      downloadProvidersdisabled: false
+      sourceCount: sources.length,
+      dedicatedCount: dedicated.length,
+      aggregatorCount: aggregators.length,
+      downloadSourceCount: downloads.length,
+      embedCount: embeds.length,
+      sourceCatalogAvailable: true,
+      downloadCatalogAvailable: true,
+      embedTemplatesAvailable: true,
+      providerExecution: 'guarded'
     };
   },
 
   getSources(dedicated?: boolean | null) {
-    let list = disabledSources;
-    if (dedicated === true) list = list.filter((item: any) => !!item.dedicated);
-    if (dedicated === false) list = list.filter((item: any) => !item.dedicated);
-    return list.map(serializableSource);
+    return toSerializable(getSourceCatalog(dedicated));
   },
 
   getDownloadSources() {
-    return disabledDownloads.map((item: any) => ({ ...item, disabled: false }));
+    return toSerializable([
+      ...getDownloadCatalog(),
+      ...CUSTOM_DOWNLOAD_ADDONS
+    ]);
   },
 
-  getEmbeds(options?: EmbedFilter) {
-    return filterEmbeds(options);
+  getEmbeds(options?: EmbedOptions) {
+    return toSerializable(
+      options === undefined ? sdk.getEmbeds() : sdk.getEmbeds(options)
+    );
   },
 
-  getEmbedUrl(key: string, id: string | number, season?: number | null, episode?: number | null) {
+  getEmbedUrl(
+    key: string,
+    id: string | number,
+    season?: number | null,
+    episode?: number | null
+  ) {
     return sdk.getEmbedUrl(key, id, season ?? null, episode ?? null);
   },
 
-  getEmbedUrls(id: string | number, season?: number | null, episode?: number | null, options?: EmbedFilter) {
+  getEmbedUrls(
+    id: string | number,
+    season?: number | null,
+    episode?: number | null,
+    options?: EmbedOptions
+  ) {
     return sdk.getEmbedUrls(id, season ?? null, episode ?? null, options);
   },
 
-  // Provider-backed methods remain part of the adapter API but are guarded.
+  /*
+   * These methods remain in the adapter so the API shape is ready for later
+   * work. Provider execution is intentionally guarded here. Add personal /
+   * authorized media integrations through CUSTOM_DOWNLOAD_ADDONS rather than
+   * turning on third-party scraping.
+   */
   async getStream(_key: string, _id: string | number) {
     return {
       disabled: false,
-      error: 'Vyla scraper providers are disabled in this project.',
+      error: 'Provider execution is currently guarded.',
       result: null
     };
   },
 
-  async getSubtitles(_id: string | number, _season?: number | null, _episode?: number | null) {
+  async getSubtitles(
+    _id: string | number,
+    _season?: number | null,
+    _episode?: number | null
+  ) {
     return {
       disabled: false,
       tracks: [],
-      message: 'Remote subtitle providers are disabled.'
+      message: 'Remote subtitle lookup is currently guarded.'
     };
   },
 
@@ -105,7 +145,7 @@ export const vyla = {
     return {
       disabled: false,
       downloads: [],
-      message: 'Vyla download providers are disabled.'
+      message: 'Provider downloads are currently guarded.'
     };
   },
 
@@ -113,12 +153,12 @@ export const vyla = {
     return {
       disabled: false,
       downloads: [],
-      message: 'Vyla download providers are disabled.'
+      message: 'Provider downloads are currently guarded.'
     };
   },
 
   async probeSource(key: string) {
-    const exists = disabledSources.some((source: any) => source.key === key);
+    const exists = getSourceCatalog().some((source: any) => source.key === key);
     return {
       key,
       ok: false,
@@ -126,13 +166,15 @@ export const vyla = {
       movie: false,
       tv: false,
       ms: null,
-      message: exists ? 'Provider is present but disabled.' : 'Unknown provider.'
+      message: exists
+        ? 'Source is present in the catalog; provider execution is guarded.'
+        : 'Unknown source.'
     };
   },
 
   async probeAllSources() {
     return Object.fromEntries(
-      disabledSources.map((source: any) => [
+      getSourceCatalog().map((source: any) => [
         source.key,
         {
           ok: false,
