@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import HLS from 'hls.js';
 import { VideoPlayer } from './VideoPlayer';
 import { PPV_STREAMS } from './ppvData';
+import heroBackground from '../portal-hero.webp';
 
 
 interface Stream {
@@ -687,7 +688,7 @@ useEffect(() => {
         {!tvMode && (
           <>
             <section className="home-hero">
-              <div className="hero-visual" aria-hidden="true">
+              <div className="hero-visual" aria-hidden="true" style={{ backgroundImage: `url("${heroBackground}")` }}>
                 
               </div>
               <div className="hero-copy">
