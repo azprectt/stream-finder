@@ -1,11 +1,13 @@
 import 'dotenv/config';
-import { Hono } from 'hono';
-import { serve } from '@hono/node-server';
 import { createApp } from './app';
+import { createVylaRouter } from './vyla-routes';
 
 const app = createApp();
 
-// Health check for Vite dev server
+// Keep the same Vyla endpoints available in local Vite/Hono development
+// and in the dedicated Netlify function.
+app.route('/api/vyla', createVylaRouter());
+
 app.get('/api/health', (c) => c.json({ status: 'ok' }));
 
 export default app;
