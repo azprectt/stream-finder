@@ -1,5 +1,11 @@
 import VylaSDK from '@vyla-entertainment/sdk';
-import { VYLA_FEATURES, isVylaFeatureEnabled } from './vyla-config';
+import {
+  VYLA_FEATURES,
+  isVylaFeatureEnabled,
+  isVylaFeatureHardDenied,
+  disabledFeatureResponse,
+  type VylaFeature
+} from './vyla-config';
 
 const sdk = new VylaSDK({
   tmdbApiKey: process.env.TMDB_API_KEY || undefined
@@ -22,87 +28,114 @@ function getSourceCatalog(dedicated?: boolean | null) {
   return sdk.getSources(false);
 }
 
-function getDownloadCatalog() {
-  return sdk.getDownloadSources(false);
+function requireEnabled(feature: VylaFeature) {
+  if (!isVylaFeatureEnabled(feature)) {
+    throw Object.assign(new Error(disabledFeatureResponse(feature).error), {
+      statusCode: 403,
+      feature
+    });
+  }
 }
 
-function allowed(feature: keyof typeof VYLA_FEATURES, message: string) {
-  return { success: true, disabled: false, enabled: true, feature, message };
+function deny(feature: VylaFeature) {
+  return disabledFeatureResponse(feature);
 }
 
 export const vyla = {
   status() {
-    const sourcesEnabled = isVylaFeatureEnabled('sourceCatalog');
-    const downloadsEnabled = isVylaFeatureEnabled('downloadCatalog');
-    const embedsEnabled = isVylaFeatureEnabled('embedTemplateCatalog');
-    const sources = sourcesEnabled ? getSourceCatalog() : [];
-    const downloads = downloadsEnabled ? getDownloadCatalog() : [];
-    const embeds = embedsEnabled ? sdk.getEmbeds() : [];
+    const sources = isVylaFeatureEnabled('sourceCatalog')
+      ? getSourceCatalog()
+      : [];
+    const embeds = isVylaFeatureEnabled('embedTemplateCatalog')
+      ? sdk.getEmbeds()
+      : [];
 
     return {
       installed: true,
       features: VYLA_FEATURES,
       sourceCount: sources.length,
-      dedicatedCount: sourcesEnabled ? getSourceCatalog(true).length : 0,
-      aggregatorCount: sourcesEnabled ? getSourceCatalog(false).length : 0,
-      downloadSourceCount: downloads.length,
+      dedicatedCount: isVylaFeatureEnabled('sourceCatalog')
+        ? getSourceCatalog(true).length
+        : 0,
+      aggregatorCount: isVylaFeatureEnabled('sourceCatalog')
+        ? getSourceCatalog(false).length
+        : 0,
       embedTemplateCount: embeds.length,
-      providerExecution: 'enabled-by-server-guard'
+      restrictedOperationsAvailable: false
     };
   },
 
   getSources(dedicated?: boolean | null) {
-    return isVylaFeatureEnabled('sourceCatalog')
-      ? toSerializable(getSourceCatalog(dedicated))
-      : [];
-  },
-
-  getDownloadSources() {
-    return isVylaFeatureEnabled('downloadCatalog')
-      ? toSerializable(getDownloadCatalog())
-      : [];
+    requireEnabled('sourceCatalog');
+    return toSerializable(getSourceCatalog(dedicated));
   },
 
   getEmbeds(options?: EmbedOptions) {
-    if (!isVylaFeatureEnabled('embedTemplateCatalog')) return [];
+    requireEnabled('embedTemplateCatalog');
     return toSerializable(
       options === undefined ? sdk.getEmbeds() : sdk.getEmbeds(options)
     );
   },
 
-  getEmbedUrl(_key: string, _id: string | number, _season?: number | null, _episode?: number | null) {
-    return allowed('embedUrlGeneration', 'Third-party embed URL generation is enabled by the server guard.');
+  // These operations intentionally do not call the corresponding SDK methods.
+  // They are hard-denied by server policy, not merely hidden in the UI.
+  getDownloadSources() {
+    return deny('downloadCatalog');
   },
 
-  getEmbedUrls(_id: string | number, _season?: number | null, _episode?: number | null, _options?: EmbedOptions) {
-    return allowed('embedUrlGeneration', 'Third-party embed URL generation is enabled by the server guard.');
+  getEmbedUrl(
+    _key: string,
+    _id: string | number,
+    _season?: number | null,
+    _episode?: number | null
+  ) {
+    return deny('embedUrlGeneration');
+  },
+
+  getEmbedUrls(
+    _id: string | number,
+    _season?: number | null,
+    _episode?: number | null,
+    _options?: EmbedOptions
+  ) {
+    return deny('embedUrlGeneration');
   },
 
   async getStream(_key: string, _id: string | number) {
-    return { ...allowed('streamResolution', 'Third-party stream resolution is enabled by the server guard.'), result: null };
+    return deny('streamResolution');
   },
 
-  async getSubtitles(_id: string | number, _season?: number | null, _episode?: number | null) {
-    return { ...allowed('subtitleRetrieval', 'Remote subtitle retrieval is enabled by the server guard.'), tracks: [] };
+  async getSubtitles(
+    _id: string | number,
+    _season?: number | null,
+    _episode?: number | null
+  ) {
+    return deny('subtitleRetrieval');
   },
 
   async getDownload(_key: string, _id: string | number) {
-    return { ...allowed('thirdPartyDownloads', 'Third-party downloads are enabled by the server guard.'), downloads: [] };
+    return deny('thirdPartyDownloads');
   },
 
-  async getDownloads(_id: string | number) {
-    return { ...allowed('thirdPartyDownloads', 'Third-party downloads are enabled by the server guard.'), downloads: [] };
+  async getDownloads(
+    _id: string | number,
+    _season?: number | null,
+    _episode?: number | null,
+    _options?: EmbedOptions
+  ) {
+    return deny('thirdPartyDownloads');
   },
 
-  async probeSource(key: string) {
-    return {
-      ...allowed('providerScraping', 'Live provider probing is enabled by the server guard.'),
-      key, ok: false, movie: false, tv: false, ms: null
-    };
+  async probeSource(_key: string) {
+    return deny('providerScraping');
   },
 
   async probeAllSources() {
-    return allowed('providerScraping', 'Live provider probing is enabled by the server guard.');
+    return deny('providerScraping');
+  },
+
+  isHardDenied(feature: VylaFeature) {
+    return isVylaFeatureHardDenied(feature);
   }
 };
 
