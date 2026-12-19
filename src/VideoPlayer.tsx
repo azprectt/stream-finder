@@ -107,6 +107,7 @@ export function VideoPlayer({
 }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerShellRef = useRef<HTMLDivElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [cssFullscreen, setCssFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,7 +118,9 @@ export function VideoPlayer({
 
   useEffect(() => {
     const syncFullscreen = () => {
-      const active = document.fullscreenElement === playerShellRef.current;
+      const active =
+        document.fullscreenElement === playerShellRef.current ||
+        document.fullscreenElement === iframeRef.current;
       setIsFullscreen(active || cssFullscreen);
       if (active) setCssFullscreen(false);
     };
@@ -128,29 +131,42 @@ export function VideoPlayer({
   const toggleFullscreen = async () => {
     const shell = playerShellRef.current;
     if (!shell) return;
-    try {
-      if (cssFullscreen) {
-        setCssFullscreen(false);
-        setIsFullscreen(false);
-        return;
-      }
-      if (document.fullscreenElement === shell) {
+    if (cssFullscreen) {
+      setCssFullscreen(false);
+      setIsFullscreen(false);
+      return;
+    }
+
+    const activeElement = document.fullscreenElement;
+    if (activeElement === shell || activeElement === iframeRef.current) {
+      try {
         await document.exitFullscreen();
-        return;
+      } catch (err) {
+        console.warn('Could not exit native fullscreen:', err);
       }
-      if (shell.requestFullscreen) {
-        await shell.requestFullscreen();
+      return;
+    }
+
+    // Prefer the whole player, then try the embedded player itself. Some
+    // browsers allow fullscreen on the iframe but reject its wrapper.
+    const targets: Array<HTMLElement> = [shell];
+    if (iframeRef.current) targets.push(iframeRef.current);
+    for (const target of targets) {
+      if (typeof target.requestFullscreen !== 'function') continue;
+      try {
+        await target.requestFullscreen();
         setIsFullscreen(true);
         return;
+      } catch (err) {
+        console.warn('Fullscreen target was rejected; trying the next target:', err);
       }
-      throw new Error('Fullscreen API unavailable');
-    } catch (err) {
-      // CSS fullscreen keeps the player usable when an ancestor iframe blocks
-      // the browser Fullscreen API. It cannot escape the ancestor iframe bounds.
-      console.warn('Native fullscreen unavailable; using player fullscreen layout:', err);
-      setCssFullscreen(true);
-      setIsFullscreen(true);
     }
+
+    // CSS fallback is only viewport-sized within the current document. A
+    // containing site iframe must itself grant fullscreen for browser-level
+    // fullscreen to work.
+    setCssFullscreen(true);
+    setIsFullscreen(true);
   };
 
   const playback = useMemo<Playback | null>(() => {
@@ -373,6 +389,7 @@ export function VideoPlayer({
       {/* iframe: only rendered when there is a src, so "Unable to load player" can't appear beside it */}
       {playback?.mode === 'iframe' && (
         <iframe
+          ref={iframeRef}
           key={playback.src}
           src={playback.src}
           sandbox="allow-scripts allow-same-origin allow-forms"
