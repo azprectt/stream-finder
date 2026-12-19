@@ -1,6 +1,5 @@
 import VylaSDK from '@vyla-entertainment/sdk';
 import type { DownloadResult, SourceConfig } from '@vyla-entertainment/sdk';
-import { DOWNLOADS } from '@vyla-entertainment/sdk/src/download_config.js';
 
 
 type EmbedOptions = boolean | { ads?: boolean | null } | undefined;
@@ -28,9 +27,7 @@ interface VylaSDKRuntime extends VylaSDK {
   getSources(excludeDisabled?: boolean, dedicated?: boolean | null): VylaSource[];
   getEmbeds(options?: EmbedOptions): VylaEmbed[];
   getEmbedUrls(id: string | number, season?: number | null, episode?: number | null, options?: EmbedOptions): Array<{ key: string; label: string; ads?: boolean; url: string }>;
-  getDownload(key: string, id: string | number, season?: number | null, episode?: number | null, clientIP?: string | null): Promise<VylaDownload | VylaDownload[] | null>;
   getEmbedUrl(key: string, id: string | number, season?: number | null, episode?: number | null): string | null;
-  getEmbedUrls(id: string | number, season?: number | null, episode?: number | null, options?: EmbedOptions): Array<{ key: string; label: string; ads?: boolean; url: string }>;
   getDownload(key: string, id: string | number, season?: number | null, episode?: number | null, clientIP?: string | null): Promise<VylaDownload | VylaDownload[] | null>;
   getDownloads(
     id: string | number,
@@ -121,19 +118,14 @@ function sourceCatalog(dedicated?: boolean | null) {
 }
 
 function downloadSourceCatalog() {
-  // SDK 1.32.0 exposes the download catalog as configuration exports;
-  // getDownloadSources is not present on the runtime instance in this build.
-  const configured = Array.isArray(DOWNLOADS)
-    ? DOWNLOADS
-    : Object.values(DOWNLOADS as Record<string, any>);
+  // The published SDK package does not expose its internal download config
+  // as a resolvable package export. Use the runtime catalog only when the
+  // installed SDK version actually provides it; never invent provider entries.
+  const getCatalog = (sdk as any).getDownloadSources;
+  if (typeof getCatalog !== 'function') return [];
 
-  return toSerializable(configured
-    .filter((source: any) => source && source.key && !source.disabled)
-    .map((source: any) => ({
-      key: source.key,
-      label: source.label || source.key,
-      disabled: Boolean(source.disabled)
-    })));
+  const configured = getCatalog.call(sdk, true);
+  return toSerializable(Array.isArray(configured) ? configured : []);
 }
 
 export const vyla = {
@@ -145,7 +137,7 @@ export const vyla = {
     return {
       installed: true,
       features: {
-        sourceCatalog: true, downloadCatalog: true, embedTemplates: true,
+        sourceCatalog: true, downloadCatalog: typeof (sdk as any).getDownloadSources === 'function', embedTemplates: true,
         embedUrlGeneration: true, providerScraping: true, streamResolution: true,
         subtitleRetrieval: true, downloads: true, sourceHealth: true
       },
