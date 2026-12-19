@@ -3,6 +3,8 @@ import HLS from 'hls.js';
 import { VideoPlayer } from './VideoPlayer';
 import { PPV_STREAMS } from './ppvData';
 
+const heroBackground = new URL('../portal-hero.webp', import.meta.url).href;
+
 interface Stream {
   title?: string;
   name?: string;
@@ -280,6 +282,13 @@ export default function App() {
 
   const formRef = useRef<HTMLFormElement>(null);
   const idInputRef = useRef<HTMLInputElement>(null);
+  const streamsAnchorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!loading && (streams.length > 0 || message)) {
+      streamsAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [loading, streams.length, message]);
   useEffect(() => {
   if (!submitAfterIdUpdate) return;
 
@@ -680,7 +689,7 @@ useEffect(() => {
           <>
             <section className="home-hero">
               <div className="hero-visual" aria-hidden="true">
-                <img className="hero-portal-image" src="/stream-finder-hero.webp" alt="" />
+                <img className="hero-portal-image" src={heroBackground} alt="" />
               </div>
               <div className="hero-copy">
                 <div className="hero-eyebrow"><span /> STREAM FINDER</div>
@@ -861,6 +870,7 @@ useEffect(() => {
         )}
 
         {!tvMode && (
+        <div ref={streamsAnchorRef} id="stream-results" className="stream-results-anchor">
         <>
         {loading && (
           <div className="status loading">
@@ -874,7 +884,6 @@ useEffect(() => {
           </div>
         )}
         </>
-        )}
 
         {!tvMode && streams.length > 0 && (
           <>
@@ -918,6 +927,8 @@ useEffect(() => {
               ))}
             </ul>
           </>
+        )}
+        </div>
         )}
 
         {(tvMode || showLiveTV) && liveChannels.length > 0 && (
