@@ -108,6 +108,7 @@ export function VideoPlayer({
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerShellRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [cssFullscreen, setCssFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [resolved, setResolved] = useState<{ url: string; playback: Playback } | null>(null);
@@ -115,20 +116,40 @@ export function VideoPlayer({
   const mustResolve = needsResolve(url, isIframeFlag);
 
   useEffect(() => {
-    const syncFullscreen = () => setIsFullscreen(document.fullscreenElement === playerShellRef.current);
+    const syncFullscreen = () => {
+      const active = document.fullscreenElement === playerShellRef.current;
+      setIsFullscreen(active || cssFullscreen);
+      if (active) setCssFullscreen(false);
+    };
     document.addEventListener('fullscreenchange', syncFullscreen);
     return () => document.removeEventListener('fullscreenchange', syncFullscreen);
-  }, []);
+  }, [cssFullscreen]);
 
   const toggleFullscreen = async () => {
     const shell = playerShellRef.current;
     if (!shell) return;
     try {
-      if (document.fullscreenElement === shell) await document.exitFullscreen();
-      else await shell.requestFullscreen();
+      if (cssFullscreen) {
+        setCssFullscreen(false);
+        setIsFullscreen(false);
+        return;
+      }
+      if (document.fullscreenElement === shell) {
+        await document.exitFullscreen();
+        return;
+      }
+      if (shell.requestFullscreen) {
+        await shell.requestFullscreen();
+        setIsFullscreen(true);
+        return;
+      }
+      throw new Error('Fullscreen API unavailable');
     } catch (err) {
-      console.warn('Fullscreen could not be started:', err);
-      setError('Fullscreen is unavailable in this browser or embedded context.');
+      // CSS fullscreen keeps the player usable when an ancestor iframe blocks
+      // the browser Fullscreen API. It cannot escape the ancestor iframe bounds.
+      console.warn('Native fullscreen unavailable; using player fullscreen layout:', err);
+      setCssFullscreen(true);
+      setIsFullscreen(true);
     }
   };
 
@@ -291,12 +312,14 @@ export function VideoPlayer({
       ref={playerShellRef}
       style={{
         borderRadius: isFullscreen ? 0 : '10px',
+        position: cssFullscreen ? 'fixed' : 'relative',
+        inset: cssFullscreen ? 0 : undefined,
+        zIndex: cssFullscreen ? 2147483000 : undefined,
         overflow: 'hidden',
         background: '#000',
         aspectRatio: isFullscreen ? 'auto' : '16 / 9',
         width: '100%',
         height: isFullscreen ? '100dvh' : 'auto',
-        position: 'relative',
         border: isFullscreen ? 'none' : '1px solid var(--line)'
       }}
     >
