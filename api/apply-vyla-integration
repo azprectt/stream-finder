@@ -1,0 +1,119 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+const write = (file, value) => fs.writeFileSync(path.join(root, file), value);
+
+function replaceOnce(source, before, after, label) {
+  if (source.includes(after)) return source;
+  const first = source.indexOf(before);
+  if (first < 0) {
+    throw new Error(`Could not locate the expected ${label} insertion point. No changes were written to that file.`);
+  }
+  if (source.indexOf(before, first + before.length) >= 0) {
+    throw new Error(`Found more than one ${label} insertion point. Refusing an ambiguous patch.`);
+  }
+  return source.slice(0, first) + after + source.slice(first + before.length);
+}
+
+// App.tsx: connect the panel to the current movie/episode and existing player.
+{
+  let source = read('src/App.tsx');
+  source = replaceOnce(
+    source,
+    "import { PPV_STREAMS } from './ppvData';",
+    "import { PPV_STREAMS } from './ppvData';\nimport { VylaPanel } from './VylaPanel';",
+    'VylaPanel import'
+  );
+
+  source = replaceOnce(
+    source,
+    '      </main>\n\n    </>',
+    `        {!tvMode && contentType !== 'anime' && (\n          <VylaPanel\n            mediaId={imdbId}\n            mediaType={contentType === 'series' ? 'series' : 'movie'}\n            season={Number(season) || 1}\n            episode={Number(episode) || 1}\n            onPlay={(stream) => {\n              const nextStream = {\n                ...stream,\n                title: stream.title || stream.name || 'Vyla stream'\n              };\n              setStreams((current) => [\n                nextStream,\n                ...current.filter((item) => item.url !== nextStream.url)\n              ]);\n              playStream(nextStream);\n            }}\n          />\n        )}\n      </main>\n\n    </>`,
+    'VylaPanel mount'
+  );
+  write('src/App.tsx', source);
+}
+
+// VideoPlayer.tsx: add MPEG-DASH through dash.js while retaining existing HLS/MKV logic.
+{
+  let source = read('src/VideoPlayer.tsx');
+  source = replaceOnce(
+    source,
+    "import HLS from 'hls.js';",
+    "import HLS from 'hls.js';\nimport dashjs from 'dashjs';",
+    'dash.js import'
+  );
+  source = replaceOnce(
+    source,
+    'const MEDIA_EXT = /\\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|flac|mp3|m4a|aac|ogg|oga|opus|wav)(?:[?#]|$)/i;',
+    'const MEDIA_EXT = /\\.(m3u8|mpd|mp4|m4v|webm|mkv|mov|avi|ts|flac|mp3|m4a|aac|ogg|oga|opus|wav)(?:[?#]|$)/i;',
+    'DASH media extension'
+  );
+  source = replaceOnce(
+    source,
+    "export const isHlsUrl = (url: string) => /\\.m3u8(?:[?#]|$)/i.test(url);",
+    "export const isHlsUrl = (url: string) => /\\.m3u8(?:[?#]|$)/i.test(url);\nexport const isDashUrl = (url: string) => /\\.mpd(?:[?#]|$)/i.test(url);",
+    'DASH URL detector'
+  );
+  source = replaceOnce(
+    source,
+    '  hls: boolean;\n  contentType?: string;',
+    '  hls: boolean;\n  dash?: boolean;\n  contentType?: string;',
+    'DASH playback type'
+  );
+  source = replaceOnce(
+    source,
+    "  if (isHlsUrl(info.finalUrl) || HLS_TYPES.includes(ct)) {\n    return { mode: 'video', src: info.finalUrl, direct: true, hls: true, contentType: ct };\n  }",
+    "  if (isHlsUrl(info.finalUrl) || HLS_TYPES.includes(ct)) {\n    return { mode: 'video', src: info.finalUrl, direct: true, hls: true, contentType: ct };\n  }\n\n  if (isDashUrl(info.finalUrl) || ct === 'application/dash+xml') {\n    return { mode: 'video', src: info.finalUrl, direct: info.finalUrl.startsWith('https://'), hls: false, dash: true, contentType: ct };\n  }",
+    'DASH resolved-content classification'
+  );
+  source = replaceOnce(
+    source,
+    "    return { mode: 'video', src: url, direct: false, hls: isHlsUrl(url) };",
+    "    return { mode: 'video', src: url, direct: false, hls: isHlsUrl(url), dash: isDashUrl(url) };",
+    'DASH player selection'
+  );
+  source = replaceOnce(
+    source,
+    '  const hlsMode = playback?.hls ?? false;\n  const contentType = playback?.contentType;',
+    '  const hlsMode = playback?.hls ?? false;\n  const dashMode = playback?.dash ?? false;\n  const contentType = playback?.contentType;',
+    'DASH player mode'
+  );
+  source = replaceOnce(
+    source,
+    '    let hls: HLS | null = null;\n    let networkRetries = 0;',
+    '    let hls: HLS | null = null;\n    let dash: any = null;\n    let networkRetries = 0;',
+    'DASH player instance'
+  );
+  source = replaceOnce(
+    source,
+    "      } else {\n        setError('This browser cannot play HLS streams.');\n      }\n    } else {\n      // Resolved https files play straight from their CDN (range requests work natively).",
+    "      } else {\n        setError('This browser cannot play HLS streams.');\n      }\n    } else if (dashMode) {\n      dash = dashjs.MediaPlayer().create();\n      dash.initialize(video, src, true);\n    } else {\n      // Resolved https files play straight from their CDN (range requests work natively).",
+    'DASH initialization branch'
+  );
+  source = replaceOnce(
+    source,
+    '      if (hls) {\n        hls.destroy(); // stops segment/manifest fetching and detaches from the video\n        hls = null;\n      }\n      video.pause();',
+    '      if (hls) {\n        hls.destroy(); // stops segment/manifest fetching and detaches from the video\n        hls = null;\n      }\n      if (dash) {\n        dash.reset();\n        dash = null;\n      }\n      video.pause();',
+    'DASH cleanup'
+  );
+  source = replaceOnce(
+    source,
+    '  }, [mode, src, direct, hlsMode, contentType, retryKey]);',
+    '  }, [mode, src, direct, hlsMode, dashMode, contentType, retryKey]);',
+    'DASH effect dependency'
+  );
+  write('src/VideoPlayer.tsx', source);
+}
+
+// dash.js is the missing browser playback engine for the SDK's .mpd candidates.
+{
+  const pkg = JSON.parse(read('package.json'));
+  pkg.dependencies ||= {};
+  pkg.dependencies.dashjs ||= '^5.3.0';
+  write('package.json', `${JSON.stringify(pkg, null, 2)}\n`);
+}
+
+console.log('Vyla frontend wiring applied. Run npm install, then npm run build.');
