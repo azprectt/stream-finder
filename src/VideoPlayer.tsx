@@ -7,6 +7,7 @@ interface VideoPlayerProps {
   title?: string;
   isLive?: boolean;
   isIframe?: boolean;
+  isPPV?: boolean;
 }
 
 export type PlayerMode = 'iframe' | 'video';
@@ -103,7 +104,8 @@ const MAX_MEDIA_RECOVERIES = 2;
 export function VideoPlayer({
   url,
   title,
-  isIframe: isIframeFlag
+  isIframe: isIframeFlag,
+  isPPV = false
 }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerShellRef = useRef<HTMLDivElement>(null);
@@ -404,7 +406,9 @@ export function VideoPlayer({
           ref={iframeRef}
           key={playback.src}
           src={playback.src}
-          sandbox="allow-scripts allow-same-origin allow-forms"
+          sandbox={isPPV
+            ? "allow-scripts allow-same-origin allow-forms allow-presentation"
+            : "allow-scripts allow-same-origin allow-forms"}
           width="100%"
           height="100%"
           frameBorder="0"
