@@ -198,6 +198,11 @@ export const vyla = {
         embedUrlGeneration: true, providerScraping: true, streamResolution: true,
         subtitleRetrieval: true, downloads: true, sourceHealth: true
       },
+      sdkMethods: {
+        getEmbedUrl: typeof sdk.getEmbedUrl === 'function',
+        getEmbedUrls: typeof sdk.getEmbedUrls === 'function',
+        getDownloadSources: typeof sdk.getDownloadSources === 'function'
+      },
       sourceCount: sources.length,
       dedicatedCount: sdk.getSources(true, true).length,
       aggregatorCount: sdk.getSources(true, false).length,
@@ -264,8 +269,15 @@ export const vyla = {
       return toSerializable(sdk.getEmbedUrls(tmdbId, season, episode, options));
     }
     const templates = sdk.getEmbeds(options);
+    const sdkSingleEmbed = typeof sdk.getEmbedUrl === 'function'
+      ? sdk.getEmbedUrl.bind(sdk)
+      : null;
     const results = templates.flatMap((template: any) => {
-      const url = buildEmbedUrl(template, tmdbId, season, episode, mediaType);
+      // Prefer the documented single-embed SDK method if the installed build
+      // exposes it; otherwise render the documented {id}/{s}/{e} template.
+      const url = sdkSingleEmbed
+        ? sdkSingleEmbed(template.key, tmdbId, season, episode)
+        : buildEmbedUrl(template, tmdbId, season, episode, mediaType);
       return url
         ? [{ key: template.key, label: template.label || template.key, ads: Boolean(template.ads), url }]
         : [];
