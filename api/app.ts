@@ -212,6 +212,26 @@ export function createApp() {
     }
   }
 
+  async function getTmdbToImdbId(tmdbId: string, type: string): Promise<string | null> {
+    try {
+      const tmdbKey = process.env.TMDB_API_KEY;
+      if (!tmdbKey) return null;
+      const mediaPath = type === 'series' ? 'tv' : 'movie';
+      const response = await fetch(
+        `https://api.themoviedb.org/3/${mediaPath}/${encodeURIComponent(tmdbId)}/external_ids?api_key=${encodeURIComponent(tmdbKey)}`,
+        { signal: AbortSignal.timeout(7000) }
+      );
+      if (!response.ok) return null;
+      const data = await response.json();
+      return typeof data.imdb_id === 'string' && /^tt\d+$/.test(data.imdb_id)
+        ? data.imdb_id
+        : null;
+    } catch (err) {
+      console.warn('TMDB-to-IMDb lookup failed for manifest lookup:', err);
+      return null;
+    }
+  }
+
   // Proxy stream search through backend to avoid CORS
   app.get('/api/streams/search', async (c) => {
     try {
@@ -226,18 +246,19 @@ export function createApp() {
       if (type !== 'movie' && type !== 'series') {
         return c.json({ error: 'Unsupported media type' }, 400);
       }
-      const tmdbId = /^\d+$/.test(id)
-        ? id
-        : await getImdbToTmdbId(id, type);
+      const isTmdbId = /^\d+$/.test(id);
+      const tmdbId = isTmdbId ? id : await getImdbToTmdbId(id, type);
+      const manifestImdbId = isTmdbId ? await getTmdbToImdbId(id, type) : id;
 
       const manifestSources = [
         { name: 'Pengu', baseUrl: penguBase() },
         { name: 'CNCVerse', baseUrl: cncverseBase() }
       ].filter((source): source is { name: string; baseUrl: string } => Boolean(source.baseUrl));
 
+      const manifestId = manifestImdbId || id;
       const streamId = type === 'series'
-        ? `${encodeURIComponent(id)}:${encodeURIComponent(season)}:${encodeURIComponent(episode)}`
-        : encodeURIComponent(id);
+        ? `${encodeURIComponent(manifestId)}:${encodeURIComponent(season)}:${encodeURIComponent(episode)}`
+        : encodeURIComponent(manifestId);
 
       // Fetch both addons concurrently. One failing won't stop the other.
       const results = await Promise.all(
