@@ -1,32 +1,5 @@
 import VylaSDK from '@vyla-entertainment/sdk';
-
-/*
- * Keep addon switches in one place.
- *
- * disabled: true  -> keep the addon listed, but do not run it.
- * disabled: false -> marks the addon as enabled for a future implementation.
- *
- * Custom addons should be for media and files you own or are authorized to use.
- */
-export const VYLA_ADDONS = {
-  sources: true,
-  downloads: true,
-  subtitles: true
-} as const;
-
-export const CUSTOM_DOWNLOAD_ADDONS: Array<{
-  key: string;
-  label: string;
-  disabled: boolean;
-  description: string;
-}> = [
-  {
-    key: 'my-media-library',
-    label: 'My Media Library',
-    disabled: true,
-    description: 'Placeholder for a personal or authorized media library.'
-  }
-];
+import { VYLA_FEATURES, isVylaFeatureEnabled } from './vyla-config';
 
 const sdk = new VylaSDK({
   tmdbApiKey: process.env.TMDB_API_KEY || undefined
@@ -44,11 +17,6 @@ function toSerializable<T>(value: T): T {
 }
 
 function getSourceCatalog(dedicated?: boolean | null) {
-  /*
-   * Use only the package's public SDK methods. The old /src/config.js deep
-   * imports are not exported by the installed package and caused Netlify's
-   * "Could not resolve" build errors.
-   */
   if (dedicated === true) return sdk.getSources(false, true);
   if (dedicated === false) return sdk.getSources(false, false);
   return sdk.getSources(false);
@@ -58,133 +26,83 @@ function getDownloadCatalog() {
   return sdk.getDownloadSources(false);
 }
 
+function blocked(feature: keyof typeof VYLA_FEATURES, message: string) {
+  return { success: false, disabled: true, feature, message };
+}
+
 export const vyla = {
   status() {
-    const sources = getSourceCatalog();
-    const downloads = getDownloadCatalog();
-    const dedicated = getSourceCatalog(true);
-    const aggregators = getSourceCatalog(false);
-    const embeds = sdk.getEmbeds();
+    const sourcesEnabled = isVylaFeatureEnabled('sourceCatalog');
+    const downloadsEnabled = isVylaFeatureEnabled('downloadCatalog');
+    const embedsEnabled = isVylaFeatureEnabled('embedTemplateCatalog');
+    const sources = sourcesEnabled ? getSourceCatalog() : [];
+    const downloads = downloadsEnabled ? getDownloadCatalog() : [];
+    const embeds = embedsEnabled ? sdk.getEmbeds() : [];
 
     return {
       installed: true,
+      features: VYLA_FEATURES,
       sourceCount: sources.length,
-      dedicatedCount: dedicated.length,
-      aggregatorCount: aggregators.length,
+      dedicatedCount: sourcesEnabled ? getSourceCatalog(true).length : 0,
+      aggregatorCount: sourcesEnabled ? getSourceCatalog(false).length : 0,
       downloadSourceCount: downloads.length,
-      embedCount: embeds.length,
-      sourceCatalogAvailable: true,
-      downloadCatalogAvailable: true,
-      embedTemplatesAvailable: true,
-      providerExecution: 'guarded'
+      embedTemplateCount: embeds.length,
+      providerExecution: 'disabled-by-server-guard'
     };
   },
 
   getSources(dedicated?: boolean | null) {
-    return toSerializable(getSourceCatalog(dedicated));
+    return isVylaFeatureEnabled('sourceCatalog')
+      ? toSerializable(getSourceCatalog(dedicated))
+      : [];
   },
 
   getDownloadSources() {
-    return toSerializable([
-      ...getDownloadCatalog(),
-      ...CUSTOM_DOWNLOAD_ADDONS
-    ]);
+    return isVylaFeatureEnabled('downloadCatalog')
+      ? toSerializable(getDownloadCatalog())
+      : [];
   },
 
   getEmbeds(options?: EmbedOptions) {
+    if (!isVylaFeatureEnabled('embedTemplateCatalog')) return [];
     return toSerializable(
       options === undefined ? sdk.getEmbeds() : sdk.getEmbeds(options)
     );
   },
 
-  getEmbedUrl(
-    key: string,
-    id: string | number,
-    season?: number | null,
-    episode?: number | null
-  ) {
-    return sdk.getEmbedUrl(key, id, season ?? null, episode ?? null);
+  getEmbedUrl(_key: string, _id: string | number, _season?: number | null, _episode?: number | null) {
+    return blocked('embedUrlGeneration', 'Third-party embed URL generation is disabled by the server guard.');
   },
 
-  getEmbedUrls(
-    id: string | number,
-    season?: number | null,
-    episode?: number | null,
-    options?: EmbedOptions
-  ) {
-    return sdk.getEmbedUrls(id, season ?? null, episode ?? null, options);
+  getEmbedUrls(_id: string | number, _season?: number | null, _episode?: number | null, _options?: EmbedOptions) {
+    return blocked('embedUrlGeneration', 'Third-party embed URL generation is disabled by the server guard.');
   },
 
-  /*
-   * These methods remain in the adapter so the API shape is ready for later
-   * work. Provider execution is intentionally guarded here. Add personal /
-   * authorized media integrations through CUSTOM_DOWNLOAD_ADDONS rather than
-   * turning on third-party scraping.
-   */
   async getStream(_key: string, _id: string | number) {
-    return {
-      disabled: true,
-      error: 'Provider execution is currently guarded.',
-      result: null
-    };
+    return { ...blocked('streamResolution', 'Third-party stream resolution is disabled by the server guard.'), result: null };
   },
 
-  async getSubtitles(
-    _id: string | number,
-    _season?: number | null,
-    _episode?: number | null
-  ) {
-    return {
-      disabled: true,
-      tracks: [],
-      message: 'Remote subtitle lookup is currently guarded.'
-    };
+  async getSubtitles(_id: string | number, _season?: number | null, _episode?: number | null) {
+    return { ...blocked('subtitleRetrieval', 'Remote subtitle retrieval is disabled by the server guard.'), tracks: [] };
   },
 
   async getDownload(_key: string, _id: string | number) {
-    return {
-      disabled: true,
-      downloads: [],
-      message: 'Provider downloads are currently guarded.'
-    };
+    return { ...blocked('thirdPartyDownloads', 'Third-party downloads are disabled by the server guard.'), downloads: [] };
   },
 
   async getDownloads(_id: string | number) {
-    return {
-      disabled: true,
-      downloads: [],
-      message: 'Provider downloads are currently guarded.'
-    };
+    return { ...blocked('thirdPartyDownloads', 'Third-party downloads are disabled by the server guard.'), downloads: [] };
   },
 
   async probeSource(key: string) {
-    const exists = getSourceCatalog().some((source: any) => source.key === key);
     return {
-      key,
-      ok: false,
-      disabled: true,
-      movie: false,
-      tv: false,
-      ms: null,
-      message: exists
-        ? 'Source is present in the catalog; provider execution is guarded.'
-        : 'Unknown source.'
+      ...blocked('providerScraping', 'Live provider probing is disabled by the server guard.'),
+      key, ok: false, movie: false, tv: false, ms: null
     };
   },
 
   async probeAllSources() {
-    return Object.fromEntries(
-      getSourceCatalog().map((source: any) => [
-        source.key,
-        {
-          ok: false,
-          disabled: true,
-          movie: false,
-          tv: false,
-          ms: null
-        }
-      ])
-    );
+    return blocked('providerScraping', 'Live provider probing is disabled by the server guard.');
   }
 };
 
