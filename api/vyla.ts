@@ -1,27 +1,52 @@
 import VylaSDK from '@vyla-entertainment/sdk';
-import type { DownloadOptions } from '@vyla-entertainment/sdk';
+import type { DownloadResult, SourceConfig } from '@vyla-entertainment/sdk';
 
 import { VYLA_FEATURES } from './vyla-config';
 
-const sdk = new VylaSDK({
+type EmbedOptions = { ads?: boolean | null } | undefined;
+type DownloadOptions = { source?: string } | undefined;
+type MediaType = 'movie' | 'series';
+
+interface VylaSource extends SourceConfig {
+  dedicated?: boolean;
+}
+
+interface VylaEmbed {
+  key: string;
+  label: string;
+  movie?: string;
+  tv?: string;
+  ads?: boolean;
+}
+
+interface VylaDownload extends DownloadResult {
+  source: string;
+  label: string;
+}
+
+interface VylaSDKRuntime extends VylaSDK {
+  getSources(excludeDisabled?: boolean, dedicated?: boolean | null): VylaSource[];
+  getEmbeds(options?: EmbedOptions): VylaEmbed[];
+  getEmbedUrl(
+    key: string,
+    id: string | number,
+    season?: number | null,
+    episode?: number | null
+  ): string | null;
+  getDownloads(
+    id: string | number,
+    season?: number | null,
+    episode?: number | null
+  ): Promise<VylaDownload[]>;
+}
+
+const sdkOptions = {
   tmdbApiKey: process.env.TMDB_API_KEY || undefined,
   penguManifest: process.env.PENGU_MANIFEST || undefined,
   febboxUiToken: process.env.FEBBOX_TOKEN || undefined,
   flareSolverrUrl: process.env.FLARESOLVERR_URL || undefined
-});
-
-// This integration is configured to expose every registered provider. Clear
-// the SDK's per-entry disabled flags before any active-source helper is used.
-function activateEveryConfiguredProvider() {
-  for (const source of sdk.getSources(false)) source.disabled = false;
-  for (const source of sdk.getDownloadSources(false)) source.disabled = false;
-}
-
-activateEveryConfiguredProvider();
-
-type EmbedOptions = boolean | { ads?: boolean | null } | undefined;
-
-type MediaType = 'movie' | 'series';
+};
+const sdk = new VylaSDK(sdkOptions) as VylaSDKRuntime;
 
 function toSerializable<T>(value: T): T {
   const serialized = JSON.stringify(value, (_key, item) => {
@@ -92,23 +117,25 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
 }
 
 function sourceCatalog(dedicated?: boolean | null) {
-  activateEveryConfiguredProvider();
-  return toSerializable(sdk.getSources(false, dedicated ?? null));
+  return toSerializable(sdk.getSources(true, dedicated ?? null));
+}
+
+function downloadSourceCatalog() {
+  return toSerializable(sdk.getSources(true).filter((source) => source.skipProxy));
 }
 
 export const vyla = {
   status() {
-    activateEveryConfiguredProvider();
-    const sources = sdk.getSources(false);
+    const sources = sdk.getSources(true);
     const embeds = sdk.getEmbeds();
-    const downloads = sdk.getDownloadSources(false);
+    const downloads = downloadSourceCatalog();
 
     return {
       installed: true,
       features: VYLA_FEATURES,
       sourceCount: sources.length,
-      dedicatedCount: sdk.getSources(false, true).length,
-      aggregatorCount: sdk.getSources(false, false).length,
+      dedicatedCount: sdk.getSources(true, true).length,
+      aggregatorCount: sdk.getSources(true, false).length,
       embedTemplateCount: embeds.length,
       downloadSourceCount: downloads.length,
       operationsAvailable: [
@@ -130,8 +157,7 @@ export const vyla = {
   },
 
   getDownloadSources() {
-    activateEveryConfiguredProvider();
-    return toSerializable(sdk.getDownloadSources(false));
+    return downloadSourceCatalog();
   },
 
   getEmbeds(options?: EmbedOptions) {
@@ -159,9 +185,10 @@ export const vyla = {
     mediaType: MediaType = 'movie'
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
-    const urls = options === undefined
-      ? sdk.getEmbedUrls(tmdbId, season, episode)
-      : sdk.getEmbedUrls(tmdbId, season, episode, options);
+    const urls = sdk.getEmbeds(options).flatMap((embed) => {
+      const url = sdk.getEmbedUrl(embed.key, tmdbId, season, episode);
+      return url ? [{ key: embed.key, label: embed.label, ads: embed.ads, url }] : [];
+    });
     return toSerializable(urls);
   },
 
@@ -186,7 +213,7 @@ export const vyla = {
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
     activateEveryConfiguredProvider();
-    const sources = sdk.getSources(false);
+    const sources = sdk.getSources(true);
     const streams: any[] = [];
     const failures: Array<{ sourceKey: string; sourceLabel: string; error: string }> = [];
     let cursor = 0;
@@ -269,13 +296,11 @@ export const vyla = {
     id: string | number,
     season?: number | null,
     episode?: number | null,
-    clientIP?: string | null,
     mediaType: MediaType = 'movie'
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
-    return toSerializable(
-      await sdk.getDownload(key, tmdbId, season, episode, clientIP)
-    );
+    const downloads = await sdk.getDownloads(tmdbId, season, episode);
+    return toSerializable(downloads.filter((download) => download.source === key));
   },
 
   async getDownloads(
@@ -286,8 +311,11 @@ export const vyla = {
     mediaType: MediaType = 'movie'
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
+    const downloads = await sdk.getDownloads(tmdbId, season, episode);
     return toSerializable(
-      await sdk.getDownloads(tmdbId, season, episode, options)
+      options?.source
+        ? downloads.filter((download) => download.source === options.source)
+        : downloads
     );
   },
 
@@ -296,8 +324,7 @@ export const vyla = {
   },
 
   async probeAllSources() {
-    activateEveryConfiguredProvider();
-    const sources = sdk.getSources(false);
+    const sources = sdk.getSources(true);
     const report: Record<string, any> = {};
     let cursor = 0;
 

@@ -144,7 +144,7 @@ export function createVylaRouter() {
 
     const id = requireId(c.req.param('id'));
     const { season, episode, mediaType } = episodeArgs(c);
-    const downloads = await vyla.getDownload(key, id, season, episode, undefined, mediaType);
+    const downloads = await vyla.getDownload(key, id, season, episode, mediaType);
     return c.json({ downloads, success: true });
   });
 
