@@ -1,141 +1,158 @@
 import VylaSDK from '@vyla-entertainment/sdk';
-import {
-  VYLA_FEATURES,
-  isVylaFeatureEnabled,
-  isVylaFeatureHardDenied,
-  disabledFeatureResponse,
-  type VylaFeature
-} from './vyla-config';
+import type { DownloadOptions } from '@vyla-entertainment/sdk';
+
+import { VYLA_FEATURES } from './vyla-config';
 
 const sdk = new VylaSDK({
-  tmdbApiKey: process.env.TMDB_API_KEY || undefined
+  tmdbApiKey: process.env.TMDB_API_KEY || undefined,
+  penguManifest: process.env.PENGU_MANIFEST || undefined,
+  febboxUiToken: process.env.FEBBOX_TOKEN || undefined,
+  flareSolverrUrl: process.env.FLARESOLVERR_URL || undefined
 });
 
 type EmbedOptions = boolean | { ads?: boolean | null } | undefined;
 
 function toSerializable<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value, (_key, item) => {
+  const serialized = JSON.stringify(value, (_key, item) => {
     if (item instanceof RegExp) {
       return { __type: 'RegExp', source: item.source, flags: item.flags };
     }
     return item;
-  }));
+  });
+
+  return serialized === undefined ? value : JSON.parse(serialized);
 }
 
 function getSourceCatalog(dedicated?: boolean | null) {
-  if (dedicated === true) return sdk.getSources(false, true);
-  if (dedicated === false) return sdk.getSources(false, false);
-  return sdk.getSources(false);
+  return toSerializable(sdk.getSources(false, dedicated ?? null));
 }
 
-function requireEnabled(feature: VylaFeature) {
-  if (!isVylaFeatureEnabled(feature)) {
-    throw Object.assign(new Error(disabledFeatureResponse(feature).error), {
-      statusCode: 403,
-      feature
-    });
+export function parseOptionalPositiveInt(value?: string | null): number | null {
+  if (value == null || value === '') return null;
+
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw Object.assign(
+      new Error('Season and episode must be positive integers.'),
+      { statusCode: 400 }
+    );
   }
-}
 
-function deny(feature: VylaFeature) {
-  return disabledFeatureResponse(feature);
+  return parsed;
 }
 
 export const vyla = {
   status() {
-    const sources = isVylaFeatureEnabled('sourceCatalog')
-      ? getSourceCatalog()
-      : [];
-    const embeds = isVylaFeatureEnabled('embedTemplateCatalog')
-      ? sdk.getEmbeds()
-      : [];
+    const sources = sdk.getSources(false);
+    const embeds = sdk.getEmbeds();
+    const downloads = sdk.getDownloadSources();
 
     return {
       installed: true,
       features: VYLA_FEATURES,
       sourceCount: sources.length,
-      dedicatedCount: isVylaFeatureEnabled('sourceCatalog')
-        ? getSourceCatalog(true).length
-        : 0,
-      aggregatorCount: isVylaFeatureEnabled('sourceCatalog')
-        ? getSourceCatalog(false).length
-        : 0,
+      dedicatedCount: sdk.getSources(false, true).length,
+      aggregatorCount: sdk.getSources(false, false).length,
       embedTemplateCount: embeds.length,
-      restrictedOperationsAvailable: false
+      downloadSourceCount: downloads.length,
+      operationsAvailable: [
+        'sourceCatalog',
+        'downloadCatalog',
+        'embedTemplateCatalog',
+        'embedUrlGeneration',
+        'providerScraping',
+        'streamResolution',
+        'subtitleRetrieval',
+        'thirdPartyDownloads'
+      ]
     };
   },
 
   getSources(dedicated?: boolean | null) {
-    requireEnabled('sourceCatalog');
-    return toSerializable(getSourceCatalog(dedicated));
+    return getSourceCatalog(dedicated);
+  },
+
+  getDownloadSources() {
+    return toSerializable(sdk.getDownloadSources());
   },
 
   getEmbeds(options?: EmbedOptions) {
-    requireEnabled('embedTemplateCatalog');
     return toSerializable(
       options === undefined ? sdk.getEmbeds() : sdk.getEmbeds(options)
     );
   },
 
-  // These operations intentionally do not call the corresponding SDK methods.
-  // They are hard-denied by server policy, not merely hidden in the UI.
-  getDownloadSources() {
-    return deny('downloadCatalog');
-  },
-
   getEmbedUrl(
-    _key: string,
-    _id: string | number,
-    _season?: number | null,
-    _episode?: number | null
+    key: string,
+    id: string | number,
+    season?: number | null,
+    episode?: number | null
   ) {
-    return deny('embedUrlGeneration');
+    return toSerializable(sdk.getEmbedUrl(key, id, season, episode));
   },
 
   getEmbedUrls(
-    _id: string | number,
-    _season?: number | null,
-    _episode?: number | null,
-    _options?: EmbedOptions
+    id: string | number,
+    season?: number | null,
+    episode?: number | null,
+    options?: EmbedOptions
   ) {
-    return deny('embedUrlGeneration');
+    return toSerializable(
+      options === undefined
+        ? sdk.getEmbedUrls(id, season, episode)
+        : sdk.getEmbedUrls(id, season, episode, options)
+    );
   },
 
-  async getStream(_key: string, _id: string | number) {
-    return deny('streamResolution');
+  async getStream(
+    key: string,
+    id: string | number,
+    season?: number | null,
+    episode?: number | null,
+    clientIP?: string | null
+  ) {
+    return toSerializable(
+      await sdk.getStream(key, id, season, episode, clientIP)
+    );
   },
 
   async getSubtitles(
-    _id: string | number,
-    _season?: number | null,
-    _episode?: number | null
+    id: string | number,
+    season?: number | null,
+    episode?: number | null
   ) {
-    return deny('subtitleRetrieval');
+    return toSerializable(await sdk.getSubtitles(id, season, episode));
   },
 
-  async getDownload(_key: string, _id: string | number) {
-    return deny('thirdPartyDownloads');
+  async getDownload(
+    key: string,
+    id: string | number,
+    season?: number | null,
+    episode?: number | null,
+    clientIP?: string | null
+  ) {
+    return toSerializable(
+      await sdk.getDownload(key, id, season, episode, clientIP)
+    );
   },
 
   async getDownloads(
-    _id: string | number,
-    _season?: number | null,
-    _episode?: number | null,
-    _options?: EmbedOptions
+    id: string | number,
+    season?: number | null,
+    episode?: number | null,
+    options?: DownloadOptions
   ) {
-    return deny('thirdPartyDownloads');
+    return toSerializable(
+      await sdk.getDownloads(id, season, episode, options)
+    );
   },
 
-  async probeSource(_key: string) {
-    return deny('providerScraping');
+  async probeSource(key: string) {
+    return toSerializable(await sdk.probeSource(key));
   },
 
   async probeAllSources() {
-    return deny('providerScraping');
-  },
-
-  isHardDenied(feature: VylaFeature) {
-    return isVylaFeatureHardDenied(feature);
+    return toSerializable(await sdk.probeAllSources());
   }
 };
 
