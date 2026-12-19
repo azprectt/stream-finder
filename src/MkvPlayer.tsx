@@ -193,7 +193,8 @@ export function MkvPlayer({ url, title, onError }: MkvPlayerProps) {
         setStatus('Checking stream range support…');
         const firstResponse = await fetch(url, {
           headers: { Range: 'bytes=0-1' },
-          cache: 'no-store'
+          cache: 'no-store',
+          signal: AbortSignal.timeout(15000)
         });
         if (!firstResponse.ok || firstResponse.status !== 206) {
           throw new Error('This stream server does not support the byte-range requests needed for MKV playback.');
@@ -269,7 +270,21 @@ export function MkvPlayer({ url, title, onError }: MkvPlayerProps) {
           if (decoderTimeout !== undefined) window.clearTimeout(decoderTimeout);
         }
 
-        const header = await remuxer.init();
+        let initTimeout: number | undefined;
+        let header: Awaited<ReturnType<Remuxer['init']>>;
+        try {
+          header = await Promise.race([
+            remuxer.init(),
+            new Promise<never>((_, reject) => {
+              initTimeout = window.setTimeout(
+                () => reject(new Error('MKV file initialization timed out. The file may be damaged or use an unsupported container feature.')),
+                30000
+              );
+            })
+          ]);
+        } finally {
+          if (initTimeout !== undefined) window.clearTimeout(initTimeout);
+        }
         if (cancelled) return;
 
         const codecs = [
