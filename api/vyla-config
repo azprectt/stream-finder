@@ -11,6 +11,6 @@ export const VYLA_FEATURES = Object.freeze({
   sourceHealth: { disabled: false }
 });
 
-export function isVylaFeatureEnabled(feature: keyof typeof VYLA_FEATURES): boolean {
+export function isVylaFeatureEnabled(feature) {
   return VYLA_FEATURES[feature]?.disabled === false;
 }
