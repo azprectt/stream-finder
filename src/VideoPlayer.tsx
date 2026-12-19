@@ -106,11 +106,31 @@ export function VideoPlayer({
   isIframe: isIframeFlag
 }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const playerShellRef = useRef<HTMLDivElement>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [resolved, setResolved] = useState<{ url: string; playback: Playback } | null>(null);
 
   const mustResolve = needsResolve(url, isIframeFlag);
+
+  useEffect(() => {
+    const syncFullscreen = () => setIsFullscreen(document.fullscreenElement === playerShellRef.current);
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    const shell = playerShellRef.current;
+    if (!shell) return;
+    try {
+      if (document.fullscreenElement === shell) await document.exitFullscreen();
+      else await shell.requestFullscreen();
+    } catch (err) {
+      console.warn('Fullscreen could not be started:', err);
+      setError('Fullscreen is unavailable in this browser or embedded context.');
+    }
+  };
 
   const playback = useMemo<Playback | null>(() => {
     if (!url) return null;
@@ -267,14 +287,40 @@ export function VideoPlayer({
   }, [url]);
 
   return (
-    <div style={{
-      borderRadius: '10px',
-      overflow: 'hidden',
-      background: '#000',
-      aspectRatio: '16 / 9',
-      position: 'relative',
-      border: '1px solid var(--line)'
-    }}>
+    <div
+      ref={playerShellRef}
+      style={{
+        borderRadius: isFullscreen ? 0 : '10px',
+        overflow: 'hidden',
+        background: '#000',
+        aspectRatio: isFullscreen ? 'auto' : '16 / 9',
+        width: '100%',
+        height: isFullscreen ? '100dvh' : 'auto',
+        position: 'relative',
+        border: isFullscreen ? 'none' : '1px solid var(--line)'
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => void toggleFullscreen()}
+        aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+        title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+        style={{
+          position: 'absolute',
+          zIndex: 5,
+          top: '10px',
+          right: '10px',
+          padding: '7px 10px',
+          border: '1px solid rgba(255,255,255,.35)',
+          borderRadius: '7px',
+          background: 'rgba(0,0,0,.72)',
+          color: '#fff',
+          cursor: 'pointer',
+          fontSize: '18px',
+          lineHeight: 1
+        }}
+      >{isFullscreen ? '⤢' : '⛶'}</button>
+
       {/* No stream selected */}
       {!url && <div style={centered}>No stream selected</div>}
 
