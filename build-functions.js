@@ -11,7 +11,7 @@ const functions = [
 ];
 
 for (const entryPoint of functions) {
-  const outputName = entryPoint.replace(/\.ts$/, '.js');
+  const outputName = entryPoint.replace(/\.ts$/, '.mjs');
 
   await esbuild.build({
     entryPoints: [entryPoint],
