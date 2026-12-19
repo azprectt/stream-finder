@@ -1,28 +1,32 @@
 import esbuild from 'esbuild';
 import fs from 'fs';
-import path from 'path';
 
-const __dirname = path.dirname(new URL(import.meta.url).pathname);
-
-// Ensure netlify/functions directory exists
 if (!fs.existsSync('netlify/functions')) {
   fs.mkdirSync('netlify/functions', { recursive: true });
 }
 
-// Build the API handler
-await esbuild.build({
-  entryPoints: ['netlify/functions/api.ts'],
-  bundle: true,
-  platform: 'node',
-  target: 'node18',
-  format: 'esm',
-  outfile: 'netlify/functions/api.js',
-  external: [],
-  logLevel: 'info',
-  loader: { '.ts': 'ts' },
-  define: {
-    'process.env.NODE_ENV': '"production"',
-  },
-}).catch(() => process.exit(1));
+const functions = [
+  'netlify/functions/api.ts',
+  'netlify/functions/vyla.ts'
+];
+
+for (const entryPoint of functions) {
+  const outputName = entryPoint.replace(/\.ts$/, '.js');
+
+  await esbuild.build({
+    entryPoints: [entryPoint],
+    bundle: true,
+    platform: 'node',
+    target: 'node20',
+    format: 'esm',
+    outfile: outputName,
+    external: [],
+    logLevel: 'info',
+    loader: { '.ts': 'ts' },
+    define: {
+      'process.env.NODE_ENV': '"production"'
+    }
+  });
+}
 
 console.log('✓ Netlify functions compiled');
