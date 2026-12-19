@@ -381,11 +381,11 @@ main {
 }
 .tmdb-results {
   position: absolute;
-  z-index: 50;
-  top: auto;
-  bottom: calc(100% + 10px);
-  left: 0;
-  width: 100%;
+  z-index: 60;
+  top: 0;
+  bottom: auto;
+  left: calc(100% + 12px);
+  width: min(350px, 42vw);
   max-height: 340px;
   overflow: auto;
   padding: 6px;
@@ -1005,6 +1005,14 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline:2px so
   background: linear-gradient(90deg, rgba(8,8,23,.05) 0%, rgba(8,8,23,.10) 48%, rgba(8,8,23,.05) 100%) !important;
 }
 @media (max-width: 640px) {
+  .tmdb-results {
+    top: calc(100% + 9px);
+    bottom: auto;
+    left: 0;
+    width: 100%;
+    max-height: min(48vh, 340px);
+  }
+
   .site-header {
     width: calc(100% - 24px) !important;
     height: 72px !important;
@@ -1035,4 +1043,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline:2px so
     mask-image: none !important;
   }
   .hero-portal-image { object-position: 52% 34% !important; }
+}
+
+
+/* Stream results are brought into view after choosing a title. */
+.stream-results-anchor {
+  scroll-margin-top: 24px;
 }
