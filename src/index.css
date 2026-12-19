@@ -811,7 +811,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline:2px so
 /* Responsive */
 @media (max-width: 900px) {
   .poster-row { grid-template-columns:repeat(4,minmax(0,1fr)); }
-  .poster-card:nth-child(n+5) { display:none; }
+  .poster-card:nth-child(n+13) { display:none; }
   .hero-copy { width:62%; padding:32px 28px; }
   .home-hero { min-height:350px; }
   .hero-visual { right:0; width:43%; }
@@ -840,7 +840,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline:2px so
   .hero-footnote { margin-top:15px; font-size:.59rem; }
   .popular-section { margin-top:20px; }
   .poster-row { grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; }
-  .poster-card:nth-child(n+5) { display:none; }
+  .poster-card:nth-child(n+13) { display:none; }
   .poster-card { border-radius:11px; }
   .poster-shade { padding:10px 8px 8px; }
   .poster-title { font-size:.72rem; }
