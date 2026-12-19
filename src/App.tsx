@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import HLS from 'hls.js';
 import { VideoPlayer } from './VideoPlayer';
+import VylaPanel from './VylaPanel';
 import { PPV_STREAMS } from './ppvData';
 import heroBackground from '../portal-hero.webp';
 
@@ -32,6 +33,20 @@ async function getManifestUrls(): Promise<string[]> {
 
 interface StreamResponse {
   streams: Stream[];
+}
+
+interface PPVStream {
+  name: string;
+  starts_at: number;
+  ends_at: number;
+  always_live: number;
+  iframe: string;
+  poster?: string;
+}
+
+interface PPVCategory {
+  category: string;
+  streams: PPVStream[];
 }
 
 interface Query {
@@ -406,7 +421,7 @@ useEffect(() => {
   loadLiveChannels();
 }, []);
   // Fetch PPV streams from API with smart refresh when unlocked
-  const [ppvStreams, setPpvStreams] = useState<any[]>([]);
+  const [ppvStreams, setPpvStreams] = useState<PPVCategory[]>([]);
   const [ppvError, setPpvError] = useState(false);
   
   useEffect(() => {
@@ -827,6 +842,19 @@ useEffect(() => {
               Clear
             </button>
           </div>
+        )}
+
+        {!tvMode && contentType !== 'anime' && (
+          <VylaPanel
+            mediaId={imdbId}
+            mediaType={contentType === 'series' ? 'series' : 'movie'}
+            season={Number(season) || 1}
+            episode={Number(episode) || 1}
+            onPlay={(stream) => {
+              setSelectedStream(stream);
+              setPlayerOpen(true);
+            }}
+          />
         )}
 
         {playerOpen && selectedStream && (

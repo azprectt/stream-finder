@@ -21,6 +21,11 @@ export interface VylaPlayback {
   skipVerify?: boolean;
 }
 
+interface VylaStreamCandidate extends Partial<VylaPlayback> {
+  label?: string;
+  allUrls?: VylaStreamCandidate[];
+}
+
 interface VylaSource {
   key: string;
   label: string;
@@ -187,23 +192,23 @@ export function VylaPanel({ mediaId, mediaType, season, episode, onPlay }: VylaP
 
   const resolveOneSource = (source: VylaSource) => run(`source:${source.key}`, async () => {
     if (!hasId) throw new Error('Choose a movie or TV title first.');
-    const result = await request<{ stream: any }>(
+    const result = await request<{ stream: VylaStreamCandidate | null }>(
       `/stream/${encodeURIComponent(source.key)}/${encodeURIComponent(mediaId)}${mediaQuery}`
     );
     const response = result.stream;
-    const candidates = Array.isArray(response?.allUrls) && response.allUrls.length
+    const candidates = response?.allUrls?.length
       ? response.allUrls
       : response?.url ? [response] : [];
     const mapped = candidates
-      .filter((item: any) => typeof item?.url === 'string')
-      .map((item: any) => ({
+      .filter((item): item is VylaStreamCandidate & { url: string } => typeof item.url === 'string')
+      .map((item): VylaPlayback => ({
         ...item,
         title: item.label || `${source.label}${item.quality ? ` · ${item.quality}` : ''}`,
         name: item.label || source.label,
         sourceKey: source.key,
         sourceLabel: source.label,
         isIframe: item.isIframe ?? !isDirectMedia(item.url)
-      } as VylaPlayback));
+      }));
     setStreams(current => [
       ...mapped.filter(item => !current.some(existing => existing.url === item.url)),
       ...current
