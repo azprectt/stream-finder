@@ -1,0 +1,125 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+const files = new Map();
+
+function read(relativePath) {
+  const fullPath = path.join(root, relativePath);
+  if (!fs.existsSync(fullPath)) {
+    throw new Error(`Required file not found: ${relativePath}. Run this script from the stream-finder repository root.`);
+  }
+  return fs.readFileSync(fullPath, 'utf8');
+}
+
+function replaceOnce(source, oldText, newText, label) {
+  if (source.includes(newText)) return source;
+  const count = source.split(oldText).length - 1;
+  if (count !== 1) {
+    throw new Error(`${label}: expected one matching insertion point, found ${count}. No files have been written.`);
+  }
+  return source.replace(oldText, newText);
+}
+
+// 1) Mount the existing Vyla UI in the actual React application.
+let app = read('src/App.tsx');
+app = replaceOnce(
+  app,
+  "import { VideoPlayer } from './VideoPlayer';",
+  "import { VideoPlayer } from './VideoPlayer';\nimport VylaPanel from './VylaPanel';",
+  'App import'
+);
+
+const playerAnchor = '        {playerOpen && selectedStream && (\n          <div className="player-modal open">';
+const panelMount = `        {!tvMode && contentType !== 'anime' && (
+          <VylaPanel
+            mediaId={imdbId}
+            mediaType={contentType === 'series' ? 'series' : 'movie'}
+            season={Number(season) || 1}
+            episode={Number(episode) || 1}
+            onPlay={(stream) => {
+              setSelectedStream(stream);
+              setPlayerOpen(true);
+            }}
+          />
+        )}\n\n`;
+app = replaceOnce(app, playerAnchor, `${panelMount}${playerAnchor}`, 'App panel mount');
+files.set('src/App.tsx', app);
+
+// 2) Vyla scraper methods require TMDB IDs. Convert IMDb IDs just as the
+// existing embed, subtitle, and download methods already do.
+let vyla = read('api/vyla.ts');
+const oldGetStream = `  async getStream(
+    key: string,
+    id: string | number,
+    season?: number | null,
+    episode?: number | null,
+    clientIP?: string | null
+  ) {
+    return toSerializable(await sdk.getStream(key, id, season, episode, clientIP));
+  },`;
+const newGetStream = `  async getStream(
+    key: string,
+    id: string | number,
+    season?: number | null,
+    episode?: number | null,
+    clientIP?: string | null,
+    mediaType: MediaType = 'movie'
+  ) {
+    const tmdbId = await toTmdbId(id, mediaType);
+    return toSerializable(await sdk.getStream(key, tmdbId, season, episode, clientIP));
+  },`;
+vyla = replaceOnce(vyla, oldGetStream, newGetStream, 'Single-source scraper ID conversion');
+
+const oldResolveHeader = `  async resolveAllStreams(
+    id: string | number,
+    season?: number | null,
+    episode?: number | null
+  ) {
+    activateEveryConfiguredProvider();`;
+const newResolveHeader = `  async resolveAllStreams(
+    id: string | number,
+    season?: number | null,
+    episode?: number | null,
+    mediaType: MediaType = 'movie'
+  ) {
+    const tmdbId = await toTmdbId(id, mediaType);
+    activateEveryConfiguredProvider();`;
+vyla = replaceOnce(vyla, oldResolveHeader, newResolveHeader, 'Bulk scraper ID conversion');
+vyla = replaceOnce(
+  vyla,
+  'sdk.getStream(source.key, id, season, episode)',
+  'sdk.getStream(source.key, tmdbId, season, episode)',
+  'Bulk scraper TMDB ID argument'
+);
+files.set('api/vyla.ts', vyla);
+
+// 3) Preserve the selected movie/series type when calling those SDK methods.
+let routes = read('api/vyla-routes.ts');
+routes = replaceOnce(
+  routes,
+  `    const { season, episode } = episodeArgs(c);\n    const stream = await vyla.getStream(key, id, season, episode);`,
+  `    const { season, episode, mediaType } = episodeArgs(c);\n    const stream = await vyla.getStream(key, id, season, episode, undefined, mediaType);`,
+  'Single-source route media type'
+);
+routes = replaceOnce(
+  routes,
+  'const result = await vyla.resolveAllStreams(id, season, episode);',
+  'const result = await vyla.resolveAllStreams(id, season, episode, mediaType);',
+  'Bulk route media type'
+);
+files.set('api/vyla-routes.ts', routes);
+
+// All expected anchors were validated before touching any file. Keep one backup
+// of each original file, then write the complete updated versions.
+for (const [relativePath, content] of files) {
+  const fullPath = path.join(root, relativePath);
+  const backupPath = `${fullPath}.before-lunyx-vyla-fix`;
+  if (!fs.existsSync(backupPath)) fs.copyFileSync(fullPath, backupPath);
+  fs.writeFileSync(fullPath, content, 'utf8');
+}
+
+console.log('Vyla integration fixes applied:');
+for (const relativePath of files.keys()) console.log(`  updated ${relativePath}`);
+console.log('Backups were saved beside the original files with the suffix .before-lunyx-vyla-fix');
+console.log('Next: run npm run build, then commit the three updated source files.');
