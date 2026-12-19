@@ -3,8 +3,8 @@ import type { DownloadResult, SourceConfig } from '@vyla-entertainment/sdk';
 
 import { VYLA_FEATURES } from './vyla-config';
 
-type EmbedOptions = { ads?: boolean | null } | undefined;
-type DownloadOptions = { source?: string } | undefined;
+type EmbedOptions = boolean | { ads?: boolean | null } | undefined;
+type DownloadOptions = { source?: string; clientIP?: string | null } | undefined;
 type MediaType = 'movie' | 'series';
 
 interface VylaSource extends SourceConfig {
@@ -27,6 +27,9 @@ interface VylaDownload extends DownloadResult {
 interface VylaSDKRuntime extends VylaSDK {
   getSources(excludeDisabled?: boolean, dedicated?: boolean | null): VylaSource[];
   getEmbeds(options?: EmbedOptions): VylaEmbed[];
+  getDownloadSources(excludeDisabled?: boolean): Array<{ key: string; label: string; disabled?: boolean }>;
+  getEmbedUrls(id: string | number, season?: number | null, episode?: number | null, options?: EmbedOptions): Array<{ key: string; label: string; ads?: boolean; url: string }>;
+  getDownload(key: string, id: string | number, season?: number | null, episode?: number | null, clientIP?: string | null): Promise<VylaDownload[]>;
   getEmbedUrl(
     key: string,
     id: string | number,
@@ -121,7 +124,7 @@ function sourceCatalog(dedicated?: boolean | null) {
 }
 
 function downloadSourceCatalog() {
-  return toSerializable(sdk.getSources(true).filter((source) => source.skipProxy));
+  return toSerializable(sdk.getDownloadSources(true));
 }
 
 export const vyla = {
@@ -185,11 +188,7 @@ export const vyla = {
     mediaType: MediaType = 'movie'
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
-    const urls = sdk.getEmbeds(options).flatMap((embed) => {
-      const url = sdk.getEmbedUrl(embed.key, tmdbId, season, episode);
-      return url ? [{ key: embed.key, label: embed.label, ads: embed.ads, url }] : [];
-    });
-    return toSerializable(urls);
+    return toSerializable(sdk.getEmbedUrls(tmdbId, season, episode, options));
   },
 
   async getStream(
@@ -212,7 +211,6 @@ export const vyla = {
     mediaType: MediaType = 'movie'
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
-    activateEveryConfiguredProvider();
     const sources = sdk.getSources(true);
     const streams: any[] = [];
     const failures: Array<{ sourceKey: string; sourceLabel: string; error: string }> = [];
@@ -299,8 +297,7 @@ export const vyla = {
     mediaType: MediaType = 'movie'
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
-    const downloads = await sdk.getDownloads(tmdbId, season, episode);
-    return toSerializable(downloads.filter((download) => download.source === key));
+    return toSerializable(await sdk.getDownload(key, tmdbId, season, episode));
   },
 
   async getDownloads(
@@ -311,12 +308,7 @@ export const vyla = {
     mediaType: MediaType = 'movie'
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
-    const downloads = await sdk.getDownloads(tmdbId, season, episode);
-    return toSerializable(
-      options?.source
-        ? downloads.filter((download) => download.source === options.source)
-        : downloads
-    );
+    return toSerializable(await sdk.getDownloads(tmdbId, season, episode, options));
   },
 
   async probeSource(key: string) {
