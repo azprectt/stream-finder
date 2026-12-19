@@ -1,27 +1,34 @@
 import esbuild from 'esbuild';
-import fs from 'fs';
+import fs from 'node:fs';
 
-if (!fs.existsSync('netlify/functions')) {
-  fs.mkdirSync('netlify/functions', { recursive: true });
+fs.mkdirSync('netlify/functions', { recursive: true });
+
+// Remove old generated files so Netlify cannot discover stale functions.
+for (const file of ['api.js', 'api.mjs', 'vyla.js', 'vyla.mjs']) {
+  const path = `netlify/functions/${file}`;
+  if (fs.existsSync(path)) fs.unlinkSync(path);
 }
 
 const functions = [
-  'netlify/functions/api.ts',
-  'netlify/functions/vyla.ts'
+  {
+    entry: 'netlify/functions/api.ts',
+    output: 'netlify/functions/api.mjs'
+  },
+  {
+    entry: 'api/netlify-vyla.ts',
+    output: 'netlify/functions/vyla.mjs'
+  }
 ];
 
-for (const entryPoint of functions) {
-  const outputName = entryPoint.replace(/\.ts$/, '.mjs');
-
+for (const fn of functions) {
   await esbuild.build({
-    entryPoints: [entryPoint],
+    entryPoints: [fn.entry],
+    outfile: fn.output,
     bundle: true,
     platform: 'node',
     target: 'node20',
     format: 'esm',
-    outfile: outputName,
     packages: 'bundle',
-
     logLevel: 'info',
     loader: { '.ts': 'ts' },
     define: {
@@ -30,4 +37,4 @@ for (const entryPoint of functions) {
   });
 }
 
-console.log('✓ Netlify functions compiled');
+console.log('Netlify ESM functions compiled.');

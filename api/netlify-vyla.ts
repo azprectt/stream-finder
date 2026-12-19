@@ -1,4 +1,4 @@
-import { createVylaRouter } from '../../api/vyla-routes';
+import { createVylaRouter } from './vyla-routes';
 
 const router = createVylaRouter();
 
