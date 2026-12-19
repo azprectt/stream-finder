@@ -138,6 +138,7 @@ export function createApp() {
   app.get('/api/tv/channels', async (c) => {
     try {
       const base = penguBase();
+      if (!base) return c.json({ channels: [], success: false, error: 'Pengu manifest is not configured' }, 503);
       const manifestRes = await fetch(`${base}/manifest.json`, { signal: AbortSignal.timeout(10000) });
       if (!manifestRes.ok) return c.json({ channels: [], success: false });
 
@@ -240,10 +241,10 @@ export function createApp() {
         ? id
         : await getImdbToTmdbId(id, type);
 
-          const manifestSources = [
+      const manifestSources = [
         { name: 'Pengu', baseUrl: penguBase() },
         { name: 'CNCVerse', baseUrl: cncverseBase() }
-      ];
+      ].filter((source): source is { name: string; baseUrl: string } => Boolean(source.baseUrl));
 
       const streamId = type === 'series'
         ? `${encodeURIComponent(id)}:${encodeURIComponent(season)}:${encodeURIComponent(episode)}`
