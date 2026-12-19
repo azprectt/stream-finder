@@ -441,7 +441,7 @@ export function VylaPanel({ mediaId, mediaType, season, episode, onPlay }: VylaP
       <div style={{ paddingTop: '8px', minWidth: 0 }}>
         {tab === 'streams' && (
           <>
-            <div style={mutedStyle}>{streams.length ? `${streams.length} distinct stream candidates found.` : 'Resolve streams to query every active scraper.'}</div>
+            <div style={mutedStyle}>{streams.length ? `${streams.length} distinct stream candidates found.` : 'Resolve streams to query every active scraper. (not responsible for ads).'}</div>
             {streams.map((stream, index) => (
               <div key={`${stream.sourceKey || stream.name}-${stream.url}-${index}`} style={rowStyle}>
                 <div style={{ minWidth: 0, flex: 1 }}>
