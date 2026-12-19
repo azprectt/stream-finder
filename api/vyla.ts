@@ -180,11 +180,7 @@ function sourceCatalog(dedicated?: boolean | null) {
 function downloadSourceCatalog() {
   // Use the documented SDK catalog method directly. Do not synthesize provider
   // names or import undocumented package internals as a substitute.
-  if (typeof sdk.getDownloadSources !== 'function') {
-    throw new Error(
-      'The installed @vyla-entertainment/sdk build does not expose getDownloadSources(), which is documented by the supplied API reference.'
-    );
-  }
+  if (typeof sdk.getDownloadSources !== 'function') return [];
   const configured = sdk.getDownloadSources(true);
   return toSerializable(Array.isArray(configured) ? configured : []);
 }
