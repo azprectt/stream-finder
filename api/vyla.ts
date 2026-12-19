@@ -26,6 +26,9 @@ interface VylaDownload extends DownloadResult {
 interface VylaSDKRuntime extends VylaSDK {
   getSources(excludeDisabled?: boolean, dedicated?: boolean | null): VylaSource[];
   getEmbeds(options?: EmbedOptions): VylaEmbed[];
+  getEmbedUrl(key: string, id: string | number, season?: number | null, episode?: number | null): string | null;
+  getEmbedUrls(id: string | number, season?: number | null, episode?: number | null, options?: EmbedOptions): Array<{ key: string; label: string; ads?: boolean; url: string }>;
+  getDownloadSources(excludeDisabled?: boolean): Array<{ key: string; label: string; sourceFile?: string; timeout?: number; retries?: number; disabled?: boolean }>;
   getDownload(key: string, id: string | number, season?: number | null, episode?: number | null, clientIP?: string | null): Promise<VylaDownload | VylaDownload[] | null>;
   getDownloads(
     id: string | number,
@@ -175,13 +178,14 @@ function sourceCatalog(dedicated?: boolean | null) {
 }
 
 function downloadSourceCatalog() {
-  // The published SDK package does not expose its internal download config
-  // as a resolvable package export. Use the runtime catalog only when the
-  // installed SDK version actually provides it; never invent provider entries.
-  const getCatalog = (sdk as any).getDownloadSources;
-  if (typeof getCatalog !== 'function') return [];
-
-  const configured = getCatalog.call(sdk, true);
+  // Use the documented SDK catalog method directly. Do not synthesize provider
+  // names or import undocumented package internals as a substitute.
+  if (typeof sdk.getDownloadSources !== 'function') {
+    throw new Error(
+      'The installed @vyla-entertainment/sdk build does not expose getDownloadSources(), which is documented by the supplied API reference.'
+    );
+  }
+  const configured = sdk.getDownloadSources(true);
   return toSerializable(Array.isArray(configured) ? configured : []);
 }
 
@@ -194,7 +198,7 @@ export const vyla = {
     return {
       installed: true,
       features: {
-        sourceCatalog: true, downloadCatalog: typeof (sdk as any).getDownloadSources === 'function', embedTemplates: true,
+        sourceCatalog: true, downloadCatalog: typeof sdk.getDownloadSources === 'function', embedTemplates: true,
         embedUrlGeneration: true, providerScraping: true, streamResolution: true,
         subtitleRetrieval: true, downloads: true, sourceHealth: true
       },
@@ -239,6 +243,12 @@ export const vyla = {
     mediaType: MediaType = 'movie'
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
+    // Use the documented SDK method whenever it is present.
+    // The template renderer below is only a compatibility fallback for SDK builds
+    // whose runtime instance omits a method documented by the package reference.
+    if (typeof sdk.getEmbedUrl === 'function') {
+      return toSerializable(sdk.getEmbedUrl(key, tmdbId, season, episode));
+    }
     const template = sdk.getEmbeds().find((embed: any) => embed.key === key);
     if (!template) return null;
     return toSerializable(buildEmbedUrl(template, tmdbId, season, episode, mediaType));
@@ -252,11 +262,16 @@ export const vyla = {
     mediaType: MediaType = 'movie'
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
+    // Follow the SDK API reference first; keep a compatibility fallback only
+    // for published builds that do not expose the documented instance method.
+    if (typeof sdk.getEmbedUrls === 'function') {
+      return toSerializable(sdk.getEmbedUrls(tmdbId, season, episode, options));
+    }
     const templates = sdk.getEmbeds(options);
     const results = templates.flatMap((template: any) => {
       const url = buildEmbedUrl(template, tmdbId, season, episode, mediaType);
       return url
-        ? [{ key: template.key, label: template.label || template.key, ads: template.ads, url }]
+        ? [{ key: template.key, label: template.label || template.key, ads: Boolean(template.ads), url }]
         : [];
     });
     return toSerializable(results);
