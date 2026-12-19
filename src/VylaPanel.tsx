@@ -292,6 +292,9 @@ export function VylaPanel({ mediaId, mediaType, season, episode, onPlay }: VylaP
     setError('');
     setStreams([]);
     setFailures([]);
+    setEmbeds([]);
+    setSubtitles([]);
+    setDownloads([]);
 
     request<{
       streams: VylaPlayback[];
