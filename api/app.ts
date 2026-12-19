@@ -540,7 +540,7 @@ const providerStreams = [
       ]
         .filter((item: any) => !!item.poster_path)
         .sort((a: any, b: any) => (b.popularity || 0) - (a.popularity || 0))
-        .slice(0, 8);
+        .slice(0, 12);
 
       c.header('Cache-Control', 'public, max-age=900, s-maxage=900');
       return c.json({ results });
