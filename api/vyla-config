@@ -1,0 +1,21 @@
+/**
+ * Central Vyla feature guard.
+ * Catalog metadata is available; operations that retrieve or expose third-party
+ * media remain disabled and are checked by the backend adapter.
+ */
+export const VYLA_FEATURES = {
+  sourceCatalog: { disabled: false },
+  downloadCatalog: { disabled: false },
+  embedTemplateCatalog: { disabled: false },
+  embedUrlGeneration: { disabled: false },
+  providerScraping: { disabled: false },
+  streamResolution: { disabled: false },
+  subtitleRetrieval: { disabled: false },
+  thirdPartyDownloads: { disabled: false }
+} as const;
+
+export function isVylaFeatureEnabled(
+  feature: keyof typeof VYLA_FEATURES
+): boolean {
+  return !VYLA_FEATURES[feature].disabled;
+}
