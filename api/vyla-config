@@ -1,4 +1,5 @@
-export const VYLA_FEATURES = {
+// Feature switches are intentionally all enabled. This file reports capability
+export const VYLA_FEATURES = Object.freeze({
   sourceCatalog: { disabled: false },
   downloadCatalog: { disabled: false },
   embedTemplateCatalog: { disabled: false },
@@ -6,9 +7,10 @@ export const VYLA_FEATURES = {
   providerScraping: { disabled: false },
   streamResolution: { disabled: false },
   subtitleRetrieval: { disabled: false },
-  thirdPartyDownloads: { disabled: false }
-};
+  thirdPartyDownloads: { disabled: false },
+  sourceHealth: { disabled: false }
+});
 
-export function isVylaFeatureEnabled(feature) {
+export function isVylaFeatureEnabled(feature: keyof typeof VYLA_FEATURES): boolean {
   return VYLA_FEATURES[feature]?.disabled === false;
 }
