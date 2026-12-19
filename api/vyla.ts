@@ -40,7 +40,8 @@ interface VylaSDKRuntime extends VylaSDK {
 
 const sdkOptions = {
   tmdbApiKey: process.env.TMDB_API_KEY || undefined,
-  penguManifest: process.env.PENGU_MANIFEST || undefined,
+  // Prefer the Vyla-specific override, otherwise reuse the existing Pengu manifest setting.
+  penguManifest: process.env.PENGU_MANIFEST || process.env.MANIFEST_URL_1 || undefined,
   febboxUiToken: process.env.FEBBOX_TOKEN || undefined,
   flareSolverrUrl: process.env.FLARESOLVERR_URL || undefined
 };
