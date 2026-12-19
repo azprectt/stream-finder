@@ -446,15 +446,6 @@ const providerStreams = [
 
     // New TMDB-based sources
     {
-      title: 'PrimeSrc',
-      name: 'PrimeSrc',
-      url: type === 'series'
-        ? `https://primesrc.me/embed/tv?tmdb=${tmdbProviderId}&season=${season}&episode=${episode}`
-        : `https://primesrc.me/embed/movie?tmdb=${tmdbProviderId}`,
-      isIframe: true,
-      type: 'iframe'
-    },
-    {
       title: 'Cinezo',
       name: 'Cinezo',
       url: type === 'series'
