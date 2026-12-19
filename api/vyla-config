@@ -9,8 +9,6 @@ export const VYLA_FEATURES = {
   thirdPartyDownloads: { disabled: false }
 };
 
-export type VylaFeature = keyof typeof VYLA_FEATURES;
-
-export function isVylaFeatureEnabled(feature: VylaFeature): boolean {
-  return VYLA_FEATURES[feature].disabled === false;
+export function isVylaFeatureEnabled(feature) {
+  return VYLA_FEATURES[feature]?.disabled === false;
 }
