@@ -27,7 +27,6 @@ interface VylaSDKRuntime extends VylaSDK {
   getSources(excludeDisabled?: boolean, dedicated?: boolean | null): VylaSource[];
   getEmbeds(options?: EmbedOptions): VylaEmbed[];
   getEmbedUrls(id: string | number, season?: number | null, episode?: number | null, options?: EmbedOptions): Array<{ key: string; label: string; ads?: boolean; url: string }>;
-  getEmbedUrl(key: string, id: string | number, season?: number | null, episode?: number | null): string | null;
   getDownload(key: string, id: string | number, season?: number | null, episode?: number | null, clientIP?: string | null): Promise<VylaDownload | VylaDownload[] | null>;
   getDownloads(
     id: string | number,
@@ -113,6 +112,65 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
   }
 }
 
+type EmbedTemplate = {
+  key: string;
+  label?: string;
+  movie?: string;
+  tv?: string;
+  ads?: boolean;
+};
+
+/** Render the URL templates returned by getEmbeds().
+ * SDK 1.32.0 exposes the templates but not getEmbedUrl(s) on the runtime object.
+ */
+function buildEmbedUrl(
+  template: EmbedTemplate,
+  id: string | number,
+  season?: number | null,
+  episode?: number | null,
+  mediaType: MediaType = 'movie'
+): string | null {
+  const raw = mediaType === 'series' ? template.tv : template.movie;
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+
+  const values: Record<string, string> = {
+    id: encodeURIComponent(String(id)),
+    tmdbid: encodeURIComponent(String(id)),
+    tmdb_id: encodeURIComponent(String(id)),
+    movieid: encodeURIComponent(String(id)),
+    seriesid: encodeURIComponent(String(id)),
+    s: String(season ?? 1),
+    season: String(season ?? 1),
+    seasonnumber: String(season ?? 1),
+    e: String(episode ?? 1),
+    episode: String(episode ?? 1),
+    episodenumber: String(episode ?? 1)
+  };
+
+  let replacedId = false;
+  const tokenPattern = /\{\{\s*(id|tmdbid|tmdb_id|movieid|seriesid|s|season|seasonnumber|e|episode|episodenumber)\s*\}\}|\$\{\s*(id|tmdbid|tmdb_id|movieid|seriesid|s|season|seasonnumber|e|episode|episodenumber)\s*\}|\{\s*(id|tmdbid|tmdb_id|movieid|seriesid|s|season|seasonnumber|e|episode|episodenumber)\s*\}|%\s*(id|tmdbid|tmdb_id|movieid|seriesid|s|season|seasonnumber|e|episode|episodenumber)\s*%|\[\s*(id|tmdbid|tmdb_id|movieid|seriesid|s|season|seasonnumber|e|episode|episodenumber)\s*\]|:(id|tmdbid|tmdb_id|movieid|seriesid|s|season|seasonnumber|e|episode|episodenumber)\b/gi;
+
+  const rendered = raw.replace(tokenPattern, (...args: any[]) => {
+    const token = String(args.slice(1, 7).find((value) => typeof value === 'string') || '').toLowerCase();
+    if (['id', 'tmdbid', 'tmdb_id', 'movieid', 'seriesid'].includes(token)) replacedId = true;
+    return values[token] ?? '';
+  });
+
+  // Do not return a template that still contains an unresolved media placeholder.
+  if (!replacedId || /\{\{?\s*(?:id|tmdb|season|episode|s|e)/i.test(rendered) ||
+      /\$\{\s*(?:id|tmdb|season|episode|s|e)/i.test(rendered)) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(rendered);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 function sourceCatalog(dedicated?: boolean | null) {
   return toSerializable(sdk.getSources(true, dedicated ?? null));
 }
@@ -182,7 +240,9 @@ export const vyla = {
     mediaType: MediaType = 'movie'
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
-    return toSerializable(sdk.getEmbedUrl(key, tmdbId, season, episode));
+    const template = sdk.getEmbeds().find((embed: any) => embed.key === key);
+    if (!template) return null;
+    return toSerializable(buildEmbedUrl(template, tmdbId, season, episode, mediaType));
   },
 
   async getEmbedUrls(
@@ -193,7 +253,14 @@ export const vyla = {
     mediaType: MediaType = 'movie'
   ) {
     const tmdbId = await toTmdbId(id, mediaType);
-    return toSerializable(sdk.getEmbedUrls(tmdbId, season, episode, options));
+    const templates = sdk.getEmbeds(options);
+    const results = templates.flatMap((template: any) => {
+      const url = buildEmbedUrl(template, tmdbId, season, episode, mediaType);
+      return url
+        ? [{ key: template.key, label: template.label || template.key, ads: template.ads, url }]
+        : [];
+    });
+    return toSerializable(results);
   },
 
   async getStream(
