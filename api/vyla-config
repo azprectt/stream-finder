@@ -7,7 +7,7 @@ export const VYLA_FEATURES = {
   streamResolution: { disabled: false },
   subtitleRetrieval: { disabled: false },
   thirdPartyDownloads: { disabled: false }
-} as const;
+};
 
 export type VylaFeature = keyof typeof VYLA_FEATURES;
 
