@@ -4,7 +4,6 @@ import { VideoPlayer } from './VideoPlayer';
 import { PPV_STREAMS } from './ppvData';
 import heroBackground from '../portal-hero.webp';
 
-
 interface Stream {
   title?: string;
   name?: string;
