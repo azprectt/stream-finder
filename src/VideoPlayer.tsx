@@ -139,11 +139,7 @@ export function VideoPlayer({
     }
 
     const activeElement = document.fullscreenElement;
-    if (
-      activeElement === shell ||
-      activeElement === iframeRef.current ||
-      activeElement === document.documentElement
-    ) {
+    if (activeElement) {
       try {
         await document.exitFullscreen();
       } catch (err) {
@@ -152,27 +148,31 @@ export function VideoPlayer({
       return;
     }
 
-    // Prefer the whole player, then try the embedded player itself. Some
-    // browsers allow fullscreen on the iframe but reject its wrapper.
-    const targets: Array<HTMLElement> = [shell];
-    if (iframeRef.current) targets.push(iframeRef.current);
-    // Requesting the document root as a final native option can avoid browser
-    // quirks where a nested player element is refused despite fullscreen being
-    // allowed for the containing document.
-    if (document.documentElement) targets.push(document.documentElement);
-    for (const target of targets) {
-      if (typeof target.requestFullscreen !== 'function') continue;
+    // Fullscreen the wrapper so the custom fullscreen control stays visible.
+    // Fullscreening the iframe itself hides this button behind the iframe.
+    if (typeof shell.requestFullscreen === 'function') {
       try {
-        await target.requestFullscreen({ navigationUI: 'hide' });
+        await shell.requestFullscreen();
         setIsFullscreen(true);
         return;
       } catch (err) {
-        console.warn('Fullscreen target was rejected; trying the next target:', err);
+        console.warn('Player fullscreen request was rejected:', err);
       }
     }
 
-    // This fallback fills the current document viewport. A parent website
-    // embedding this app must grant allow="fullscreen" for native fullscreen.
+    // Last native fallback: fullscreen the document, which still contains the
+    // player controls. Avoid fullscreening the iframe directly.
+    if (typeof document.documentElement.requestFullscreen === 'function') {
+      try {
+        await document.documentElement.requestFullscreen();
+        setIsFullscreen(true);
+        return;
+      } catch (err) {
+        console.warn('Document fullscreen request was rejected:', err);
+      }
+    }
+
+    // CSS fallback fills this document's viewport when native fullscreen is blocked.
     setCssFullscreen(true);
     setIsFullscreen(true);
   };
