@@ -62,6 +62,15 @@ const isEventChannel = (title: string) =>
 const isSportsProgram = (title: string) =>
   /\b(nba|wnba|nfl|mlb|nhl|ncaa|ufc|fifa|mls|premier league|champions league|basketball|football|baseball|hockey|soccer|tennis|golf|boxing|racing|motorsport)\b/i.test(title);
 
+interface AniListResult {
+  id: number;
+  title: { english?: string; romaji?: string; native?: string };
+  coverImage?: { medium?: string };
+  startDate?: { year?: number };
+  format?: string;
+  episodes?: number;
+}
+
 interface TMDBResult {
   id: number;
   title?: string;
@@ -213,7 +222,8 @@ async function findStreamsOld(query: Query): Promise<Stream[] | null> {
   }
 }
 
-const valid = (v: string) => /^tt\d{7,8}$/.test(v);
+// IMDb IDs use the tt prefix; numeric movie/series IDs are TMDB IDs.
+const valid = (v: string) => /^tt\d{7,8}$/.test(v) || /^\d{1,12}$/.test(v);
 
 export default function App() {
   const [contentType, setContentType] = useState<'movie' | 'series' | 'anime'>('movie');
@@ -239,10 +249,30 @@ export default function App() {
   const [isPPV, setIsPPV] = useState(false);
   const [tmdbQuery, setTmdbQuery] = useState('');
   const [tmdbResults, setTmdbResults] = useState<any[]>([]);
+  const [aniListResults, setAniListResults] = useState<AniListResult[]>([]);
   const [tmdbLoading, setTmdbLoading] = useState(false);
   const [submitAfterIdUpdate, setSubmitAfterIdUpdate] = useState(false);
   const [epgPrograms, setEpgPrograms] = useState<Record<string, EpgProgram>>({});
   const [tvSortMode, setTvSortMode] = useState<'az' | 'group'>('az');
+  const [popularItems, setPopularItems] = useState<TMDBResult[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/tmdb/popular')
+      .then((response) => {
+        if (!response.ok) throw new Error(`Popular titles request failed: ${response.status}`);
+        return response.json();
+      })
+      .then((data) => {
+        if (active && Array.isArray(data.results)) {
+          setPopularItems(data.results.filter((item: TMDBResult) =>
+            (item.media_type === 'movie' || item.media_type === 'tv') && !!item.poster_path
+          ).slice(0, 8));
+        }
+      })
+      .catch((error) => console.warn('Could not load popular TMDB titles:', error));
+    return () => { active = false; };
+  }, []);
 
   const formRef = useRef<HTMLFormElement>(null);
   const idInputRef = useRef<HTMLInputElement>(null);
@@ -284,6 +314,7 @@ useEffect(() => {
 
         const nameMatch = line.match(/tvg-name="([^"]+)"/);
         const idMatch = line.match(/tvg-id="([^"]+)"/);
+        const logoMatch = line.match(/tvg-logo="([^"]+)"/);
         const groupMatch = line.match(/group-title="([^"]+)"/);
         const channelMatch = line.match(/,(.+)$/);
 
@@ -295,6 +326,7 @@ useEffect(() => {
             title: title.trim(),
             url,
             tvgId: idMatch?.[1],
+            image: logoMatch?.[1],
             group: groupMatch?.[1] || 'Other',
             source
           });
@@ -411,33 +443,40 @@ useEffect(() => {
 
   const tidy = (val: string, type?: string) => {
     let v = val.trim().toLowerCase();
+    if (type === 'anime') {
+      const aniListUrlId = v.match(/anilist\.co\/anime\/(\d+)/i) || v.match(/\/anime\/(\d+)/i);
+      return aniListUrlId ? aniListUrlId[1] : v;
+    }
     const inLink = v.match(/title\/(tt\d+)/);
     if (inLink) v = inLink[1];
-    else if (/^\d/.test(v) && type !== 'anime') v = 'tt' + v;
     return v;
   };
 
   const handleIdChange = (val: string) => {
     const tidied = tidy(val, contentType);
     setImdbId(tidied);
-    const isBad = contentType === 'anime' ? false : (tidied.length > 1 && !/^tt\d{0,8}$/.test(tidied));
+    const isBad = contentType === 'anime'
+      ? (tidied.length > 0 && !/^\d{1,10}$/.test(tidied))
+      : (tidied.length > 1 && !/^(tt\d{0,8}|\d{0,12})$/.test(tidied));
     setIdValid(isBad ? 'bad' : (valid(tidied) ? 'ok' : 'neutral'));
   };
 
   const handleIdBlur = () => {
-    if (imdbId !== '' && !valid(imdbId)) {
+    if (imdbId !== '' && (contentType === 'anime' ? !/^\d{1,10}$/.test(imdbId) : !valid(imdbId))) {
       setIdValid('bad');
     }
   };
 
-  const label = (q: Query) => q.type === 'series' ? `${q.id} · S${q.season} E${q.episode}` : q.id;
+  const label = (q: Query) => q.type === 'series'
+    ? `${q.id} · S${q.season} E${q.episode}`
+    : q.type === 'anime' ? `${q.id} · Ep ${q.episode}` : q.id;
 
   const handleRecentClick = (q: Query) => {
     setContentType(q.type);
     setImdbId(q.id);
-    if (q.type === 'series') {
-      setSeason(String(q.season));
-      setEpisode(String(q.episode));
+    if (q.type === 'series' || q.type === 'anime') {
+      setSeason(String(q.season || 1));
+      setEpisode(String(q.episode || 1));
     }
     setIdValid('neutral');
     setTimeout(() => formRef.current?.requestSubmit(), 0);
@@ -449,19 +488,43 @@ useEffect(() => {
     (document.activeElement as HTMLElement | null)?.blur(); // close the phone keyboard
 
     setTmdbLoading(true);
+    setTmdbResults([]);
+    setAniListResults([]);
     try {
-      const res = await fetch(`/api/tmdb/search?q=${encodeURIComponent(tmdbQuery)}`);
-      const data = await res.json();
-      setTmdbResults(data.results || []);
+      const [tmdbResponse, aniListResponse] = await Promise.all([
+        fetch(`/api/tmdb/search?q=${encodeURIComponent(tmdbQuery)}`),
+        fetch(`/api/anilist/search?q=${encodeURIComponent(tmdbQuery)}`)
+      ]);
+      const [tmdbData, aniListData] = await Promise.all([
+        tmdbResponse.ok ? tmdbResponse.json() : Promise.resolve({ results: [] }),
+        aniListResponse.ok ? aniListResponse.json() : Promise.resolve({ results: [] })
+      ]);
+      setTmdbResults(tmdbData.results || []);
+      setAniListResults(aniListData.results || []);
     } catch (err) {
-      console.error('TMDB search error:', err);
+      console.error('Media search error:', err);
       setTmdbResults([]);
+      setAniListResults([]);
     } finally {
       setTmdbLoading(false);
     }
   };
 
+  const selectAniListResult = (result: AniListResult) => {
+    setContentType('anime');
+    setImdbId(String(result.id));
+    setSeason('1');
+    setEpisode('1');
+    setTmdbQuery('');
+    setTmdbResults([]);
+    setAniListResults([]);
+    setIdValid('neutral');
+    if (window.innerWidth <= 640) formRef.current?.scrollIntoView({ block: 'start' });
+    setSubmitAfterIdUpdate(true);
+  };
+
   const selectTmdbResult = async (result: any) => {
+    setAniListResults([]);
     const type = result.media_type === 'tv' ? 'series' : result.media_type === 'movie' ? 'movie' : 'movie';
     setContentType(type);
     setTmdbQuery('');
@@ -499,7 +562,7 @@ useEffect(() => {
     setImdbId(tidied);
 
     // Skip IMDb validation for anime
-    if (contentType !== 'anime' && !valid(tidied)) {
+    if (contentType === 'anime' ? !/^\d{1,10}$/.test(tidied) : !valid(tidied)) {
       setIdValid('bad');
       setIdShaking(true);
       setTimeout(() => setIdShaking(false), 400);
@@ -556,16 +619,22 @@ useEffect(() => {
 
   return (
     <>
-      <header style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div style={{ flex: 1 }}>
+      <header className="site-header">
+        <div className="brand-lockup">
           <h1>
-            <button onClick={() => window.location.href = '/'} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 'inherit', padding: 0 }}>
+            <button onClick={() => window.location.href = '/'} aria-label="Stream Finder home" style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 'inherit', padding: 0 }}>
               <span className="icon">🎬</span>
             </button>
             <span className="title">Stream Finder</span>
           </h1>
           <p>Powered by Azprect</p>
         </div>
+        <nav className="top-nav" aria-label="Main navigation">
+          <button type="button" aria-current={!tvMode ? 'page' : undefined} onClick={() => { setTvMode(false); setShowLiveTV(false); }}>
+            Movies
+          </button>
+          <span className="nav-context">{tvMode ? 'LIVE TV' : 'DISCOVER'}</span>
+        </nav>
         <button
           onClick={() => {
             const newCount = sportsClickCount + 1;
@@ -582,7 +651,7 @@ useEffect(() => {
           }}
           style={{
             position: 'absolute',
-            top: '16px',
+            top: '50%',
             left: '16px',
             background: tvMode ? 'var(--a)' : 'rgba(139,92,246,.2)',
             border: '1px solid var(--a)',
@@ -595,23 +664,99 @@ useEffect(() => {
             transition: 'all 0.2s ease',
             zIndex: 10
           }}
-          onMouseEnter={(e) => {
-            const btn = e.target as HTMLButtonElement;
-            btn.style.transform = 'scale(1.05)';
-          }}
-          onMouseLeave={(e) => {
-            const btn = e.target as HTMLButtonElement;
-            btn.style.transform = 'scale(1)';
-          }}
           title="Toggle live TV channels"
+          aria-label="Toggle live TV channels"
         >
-          📺
+          <span className="tv-button-icon" aria-hidden="true">📺</span>
         </button>
       </header>
 
-      <main>
+      <main className={tvMode ? 'live-tv-main' : 'home-main'}>
         {!tvMode && (
-        <form ref={formRef} className={`search-box ${contentType === 'series' || contentType === 'anime' ? 'is-series' : ''}`} onSubmit={handleSubmit}>
+          <>
+            <section className="home-hero">
+              <div className="hero-visual" aria-hidden="true">
+                <img className="hero-portal-image" src="/portal-hero.webp" alt="" />
+              </div>
+              <div className="hero-copy">
+                <div className="hero-eyebrow"><span /> STREAM FINDER</div>
+                <h2>Find Your<br /><span>Next Watch</span></h2>
+                <p>Search for any movie or TV show and start streaming instantly.</p>
+                <div className="hero-search-wrap">
+                  <form className="hero-search" onSubmit={handleTmdbSearch}>
+                    <span className="search-glyph" aria-hidden="true">⌕</span>
+                    <input
+                      type="text"
+                      placeholder="Search movies, TV shows, or anime..."
+                      value={tmdbQuery}
+                      onChange={(event) => setTmdbQuery(event.target.value)}
+                      aria-label="Search movies, TV shows, and anime"
+                    />
+                    <button type="submit" disabled={tmdbLoading} aria-label="Search TMDB and AniList">
+                      {tmdbLoading ? '…' : '➜'}
+                    </button>
+                  </form>
+                  {(tmdbResults.length > 0 || aniListResults.length > 0) && (
+                    <div className="tmdb-results">
+                      {tmdbResults.filter((item) => item.media_type !== 'person').length > 0 && (
+                        <>
+                          <div className="media-result-label">Movies &amp; TV</div>
+                          {tmdbResults.slice(0, 6).filter((item) => item.media_type !== 'person').map((item, index) => (
+                        <button className="tmdb-result" type="button" key={item.id || index} onClick={() => selectTmdbResult(item)}>
+                          {item.poster_path && <img src={`https://image.tmdb.org/t/p/w92${item.poster_path}`} alt="" />}
+                          <span className="tmdb-result-copy">
+                            <strong>{item.title || item.name}</strong>
+                            <small>{item.media_type === 'tv' ? 'TV series' : 'Movie'}{item.release_date ? ` · ${item.release_date.slice(0, 4)}` : ''}</small>
+                          </span>
+                        </button>
+                          ))}
+                        </>
+                      )}
+                      {aniListResults.length > 0 && (
+                        <>
+                          <div className="media-result-label">Anime · AniList</div>
+                          {aniListResults.slice(0, 6).map((item) => (
+                            <button className="tmdb-result" type="button" key={`anilist-${item.id}`} onClick={() => selectAniListResult(item)}>
+                              {item.coverImage?.medium && <img src={item.coverImage.medium} alt="" />}
+                              <span className="tmdb-result-copy">
+                                <strong>{item.title.english || item.title.romaji || item.title.native || `Anime ${item.id}`}</strong>
+                                <small>{item.format || 'Anime'}{item.startDate?.year ? ` · ${item.startDate.year}` : ''} · AniList ID {item.id}</small>
+                              </span>
+                            </button>
+                          ))}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            <section className="popular-section">
+              <div className="poster-row">
+                {popularItems.map((item) => (
+                  <button className="poster-card" type="button" key={`${item.media_type}-${item.id}`} onClick={() => selectTmdbResult(item)}>
+                    <img
+                      className="poster-image"
+                      src={`https://image.tmdb.org/t/p/w500${item.poster_path}`}
+                      alt={item.title || item.name || 'Movie poster'}
+                      loading="lazy"
+                    />
+                    <span className="poster-shade">
+                      <span className="poster-title">{item.title || item.name}</span>
+                      <span className="poster-kind">{item.media_type === 'tv' ? 'TV Series' : 'Movie'}{item.release_date ? ` · ${item.release_date.slice(0, 4)}` : item.first_air_date ? ` · ${item.first_air_date.slice(0, 4)}` : ''}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          </>
+        )}
+
+        {!tvMode && (
+        <details className="manual-search">
+          <summary>Have an IMDb or TMDB ID? Open manual search</summary>
+          <form ref={formRef} className={`search-box ${contentType === 'series' || contentType === 'anime' ? 'is-series' : ''}`} onSubmit={handleSubmit}>
           <select
             id="type"
             value={contentType}
@@ -625,7 +770,7 @@ useEffect(() => {
             ref={idInputRef}
             id="imdb"
             type="text"
-            placeholder={contentType === 'anime' ? "Anime ID (AniList/TMDB)" : "IMDb ID (e.g., tt1375666 or 1375666)"}
+            placeholder={contentType === 'anime' ? "AniList ID (e.g., 21)" : "IMDb or TMDB ID (e.g., tt1375666 or 550)"}
             value={imdbId}
             onChange={(e) => handleIdChange(e.target.value)}
             onBlur={handleIdBlur}
@@ -641,7 +786,8 @@ useEffect(() => {
             </label>
           </div>
           <button type="submit">Search</button>
-        </form>
+          </form>
+        </details>
         )}
         <div className="hint" />
 
@@ -666,44 +812,44 @@ useEffect(() => {
         {playerOpen && selectedStream && (
           <div className="player-modal open">
             <div className="player-container">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h2 style={{ margin: 0, fontSize: '1.2rem' }}>
-                {selectedStream.title || selectedStream.name}
-              </h2>
-              <button
-                onClick={closePlayer}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--text)',
-                  fontSize: '1.5rem',
-                  cursor: 'pointer',
-                  padding: 0,
-                  width: '32px',
-                  height: '32px'
-                }}
-              >
-                ×
-              </button>
-            </div>
-            <VideoPlayer
-              url={selectedStream.url || selectedStream.externalUrl}
-              title={selectedStream.title || selectedStream.name}
-              isLive={liveChannels.some(ch => ch.url === selectedStream.url)}
-              isIframe={selectedStream.isIframe}
-            />
+              <div className="player-topbar">
+                <h2>{selectedStream.title || selectedStream.name}</h2>
+                <button type="button" onClick={closePlayer} aria-label="Close player">×</button>
+              </div>
+              <div className="player-layout">
+                <div className="player-main">
+                  <VideoPlayer
+                    url={selectedStream.url || selectedStream.externalUrl}
+                    title={selectedStream.title || selectedStream.name}
+                    isLive={liveChannels.some(ch => ch.url === selectedStream.url)}
+                    isIframe={selectedStream.isIframe}
+                  />
+                </div>
+                {streams.length > 0 && (
+                  <aside className="source-rail">
+                    <h3>Stream Sources</h3>
+                    {streams.map((stream, index) => (
+                      <button
+                        type="button"
+                        className={stream === selectedStream ? 'source-option active' : 'source-option'}
+                        key={`${stream.name || stream.title || 'source'}-${index}`}
+                        onClick={() => setSelectedStream(stream)}
+                        title={stream.title || stream.name}
+                      >
+                        <span className="source-dot" />
+                        <span className="source-name">{stream.title || stream.name || `Source ${index + 1}`}</span>
+                        <span className="source-quality">{stream.quality || 'HD'}</span>
+                      </button>
+                    ))}
+                  </aside>
+                )}
+              </div>
             </div>
           </div>
         )}
 
         {!tvMode && (
         <>
-        {!loading && streams.length === 0 && !message && (
-          <div className="status">
-            Enter an IMDb ID and search to find streams
-          </div>
-        )}
-
         {loading && (
           <div className="status loading">
             Searching for streams…
@@ -764,8 +910,11 @@ useEffect(() => {
 
         {(tvMode || showLiveTV) && liveChannels.length > 0 && (
           <>
-            <div style={{ marginTop: '48px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h2 style={{ marginBottom: 0, fontSize: '1.2rem', fontWeight: 700 }}>📺 Channels</h2>
+            <div className="tv-heading" style={{ marginTop: '48px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h2 style={{ marginBottom: 0, fontSize: '1.2rem', fontWeight: 700 }}>Live TV</h2>
+                <p className="tv-subtitle">Watch live TV channels from around the world.</p>
+              </div>
               {showPPVSecret && (
               <button
                 onClick={() => setIsPPV(!isPPV)}
@@ -911,7 +1060,9 @@ useEffect(() => {
                     btn.style.transform = 'translateY(0)';
                   }}
                 >
-                  <span style={{ fontSize: '1.5rem' }}>📡</span>
+                  {channel.image
+                    ? <img className="channel-logo" src={channel.image} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
+                    : <span className="channel-fallback">▣</span>}
                   <span style={{ wordBreak: 'break-word', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', maxHeight: '2.5em' }}>
                     {channel.title}
                   </span>
@@ -995,44 +1146,6 @@ useEffect(() => {
         )}
       </main>
 
-      {!tvMode && (
-        <footer>
-          <form onSubmit={handleTmdbSearch}>
-            <input
-              type="text"
-              placeholder="Search TMDB..."
-              enterKeyHint="search"
-              value={tmdbQuery}
-              onChange={(e) => setTmdbQuery(e.target.value)}
-            />
-            <button
-              type="submit"
-              disabled={tmdbLoading}
-            >
-              {tmdbLoading ? '⏳' : '🔍'}
-            </button>
-          </form>
-          {tmdbResults.length > 0 && (
-            <div>
-              {tmdbResults.slice(0, 5).map((result, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => selectTmdbResult(result)}
-                >
-                  <div>{result.title || result.name}</div>
-                  <div>
-                    {result.media_type === 'tv' ? '📺 Series' : result.media_type === 'movie' ? '🎬 Movie' : ''}
-                    {result.release_date && ` • ${new Date(result.release_date).getFullYear()}`}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-          <div>
-            Search data from TMDB; not endorsed by TMDB.
-          </div>
-        </footer>
-      )}
     </>
   );
 }
