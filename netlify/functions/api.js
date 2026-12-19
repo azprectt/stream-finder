@@ -112,22 +112,22 @@ var bufferToFormData = (arrayBuffer, contentType) => {
 
 // node_modules/hono/dist/utils/body.js
 var MAX_NESTED_OBJECTS = 1e4;
-var isRawRequest = (request) => "headers" in request;
-var parseBody = async (request, options = /* @__PURE__ */ Object.create(null)) => {
+var isRawRequest = (request2) => "headers" in request2;
+var parseBody = async (request2, options = /* @__PURE__ */ Object.create(null)) => {
   const { all = false, dot = false } = options;
-  const mediaType = (isRawRequest(request) ? request.headers : request.raw.headers).get("Content-Type")?.split(";")[0].trim().toLowerCase();
-  if (mediaType === "multipart/form-data" || mediaType === "application/x-www-form-urlencoded") return parseFormData(request, {
+  const mediaType = (isRawRequest(request2) ? request2.headers : request2.raw.headers).get("Content-Type")?.split(";")[0].trim().toLowerCase();
+  if (mediaType === "multipart/form-data" || mediaType === "application/x-www-form-urlencoded") return parseFormData(request2, {
     all,
     dot
   });
   return {};
 };
-async function parseFormData(request, options) {
-  if (!isRawRequest(request) && request.bodyCache.formData) return convertFormDataToBodyData(await request.bodyCache.formData, options);
-  const headers = isRawRequest(request) ? request.headers : request.raw.headers;
-  const arrayBuffer = await request.arrayBuffer();
+async function parseFormData(request2, options) {
+  if (!isRawRequest(request2) && request2.bodyCache.formData) return convertFormDataToBodyData(await request2.bodyCache.formData, options);
+  const headers = isRawRequest(request2) ? request2.headers : request2.raw.headers;
+  const arrayBuffer = await request2.arrayBuffer();
   const formDataPromise = bufferToFormData(arrayBuffer, headers.get("Content-Type") || "");
-  if (!isRawRequest(request)) request.bodyCache.formData = formDataPromise;
+  if (!isRawRequest(request2)) request2.bodyCache.formData = formDataPromise;
   const formData = await formDataPromise;
   if (formData) return convertFormDataToBodyData(formData, options);
   return {};
@@ -251,8 +251,8 @@ var tryDecode = (str, decoder) => {
   }
 };
 var decodeURIWithPreservedPercent = (value) => decodeURI(value.includes("%25") ? value.replace(/%25/g, "%2525") : value);
-var getPath = (request) => {
-  const url = request.url;
+var getPath = (request2) => {
+  const url = request2.url;
   const start = url.charCodeAt(0) === 47 ? 0 : url.indexOf("/", url.indexOf(":") + 4);
   let i = start;
   for (; i < url.length; i++) {
@@ -273,8 +273,8 @@ var getPath = (request) => {
   }
   return url.slice(start, i);
 };
-var getPathNoStrict = (request) => {
-  const result = getPath(request);
+var getPathNoStrict = (request2) => {
+  const result = getPath(request2);
   return result.length > 1 && result.at(-1) === "/" ? result.slice(0, -1) : result;
 };
 var mergePath = (base, sub, ...rest) => {
@@ -394,8 +394,8 @@ var HonoRequest = class {
   */
   path;
   bodyCache = {};
-  constructor(request, path = "/", matchResult = [[]]) {
-    this.raw = request;
+  constructor(request2, path = "/", matchResult = [[]]) {
+    this.raw = request2;
     this.path = path;
     this.#matchResult = matchResult;
   }
@@ -1353,7 +1353,7 @@ var Hono = class Hono2 {
       if (typeof options === "function") optionHandler = options;
       else {
         optionHandler = options.optionHandler;
-        if (options.replaceRequest === false) replaceRequest = (request) => request;
+        if (options.replaceRequest === false) replaceRequest = (request2) => request2;
         else replaceRequest = options.replaceRequest;
       }
     }
@@ -1395,11 +1395,11 @@ var Hono = class Hono2 {
     if (err instanceof Error) return this.errorHandler(err, c);
     throw err;
   }
-  #dispatch(request, executionCtx, env, method) {
-    if (method === "HEAD") return (async () => new Response(null, await this.#dispatch(request, executionCtx, env, "GET")))();
-    const path = this.getPath(request, { env });
+  #dispatch(request2, executionCtx, env, method) {
+    if (method === "HEAD") return (async () => new Response(null, await this.#dispatch(request2, executionCtx, env, "GET")))();
+    const path = this.getPath(request2, { env });
     const matchResult = this.router.match(method, path);
-    const c = new Context(request, {
+    const c = new Context(request2, {
       path,
       matchResult,
       env,
@@ -1439,8 +1439,8 @@ var Hono = class Hono2 {
   * @returns {Response | Promise<Response>} response of request
   *
   */
-  fetch = (request, ...rest) => {
-    return this.#dispatch(request, rest[1], rest[0], request.method);
+  fetch = (request2, ...rest) => {
+    return this.#dispatch(request2, rest[1], rest[0], request2.method);
   };
   /**
   * `.request()` is a useful method for testing.
@@ -1949,23 +1949,272 @@ var Hono3 = class extends Hono {
 };
 
 // api/app.ts
+import { lookup } from "node:dns/promises";
+import { isIP as isIP2 } from "node:net";
+
+// api/resolve.ts
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
+var ResolveError = class extends Error {
+  status;
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+};
+var defaultDeps = {
+  fetch: (input, init) => fetch(input, init),
+  lookup: (host) => dnsLookup(host, { all: true })
+};
+var MAX_REDIRECTS = 5;
+var TIMEOUT_MS = 8e3;
+var REDIRECT_STATUSES = /* @__PURE__ */ new Set([301, 302, 303, 307, 308]);
+var UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+function isAllowedStart(url) {
+  const host = url.hostname.toLowerCase();
+  return host === "pengu.uk" || host.endsWith(".pengu.uk");
+}
+function isPrivateIp(ip) {
+  let v = ip.toLowerCase().replace(/^\[|\]$/g, "");
+  const mappedDotted = v.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mappedDotted) v = mappedDotted[1];
+  const mappedHex = v.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    v = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  }
+  const family = isIP(v);
+  if (family === 4) {
+    const [a, b] = v.split(".").map(Number);
+    return a === 0 || a === 10 || a === 127 || a === 100 && b >= 64 && b <= 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a >= 224;
+  }
+  if (family === 6) {
+    return v === "::" || v === "::1" || v.startsWith("fc") || v.startsWith("fd") || /^fe[89ab]/.test(v);
+  }
+  return true;
+}
+async function assertPublicHost(url, deps) {
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new ResolveError("Only http(s) URLs are allowed");
+  }
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const addresses = isIP(host) ? [{ address: host }] : await deps.lookup(host);
+  if (addresses.length === 0 || addresses.some((a) => isPrivateIp(a.address))) {
+    throw new ResolveError("Blocked host", 403);
+  }
+}
+async function request(url, deps) {
+  const base = {
+    redirect: "manual",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    headers: { "User-Agent": UA }
+  };
+  let res = null;
+  try {
+    res = await deps.fetch(url.toString(), { ...base, method: "HEAD" });
+  } catch {
+    res = null;
+  }
+  if (res && ![400, 403, 405, 501].includes(res.status)) return res;
+  const getRes = await deps.fetch(url.toString(), {
+    ...base,
+    method: "GET",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    headers: { "User-Agent": UA, Range: "bytes=0-0" }
+  });
+  await getRes.body?.cancel().catch(() => {
+  });
+  return getRes;
+}
+async function resolveMedia(rawUrl, deps = defaultDeps, allowedStart = isAllowedStart) {
+  let current;
+  try {
+    current = new URL(rawUrl);
+  } catch {
+    throw new ResolveError("Invalid URL");
+  }
+  if (!allowedStart(current)) throw new ResolveError("Host not allowed", 403);
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await assertPublicHost(current, deps);
+    const res = await request(current, deps);
+    if (REDIRECT_STATUSES.has(res.status)) {
+      const location = res.headers.get("location");
+      if (!location) throw new ResolveError("Redirect without a location", 502);
+      try {
+        current = new URL(location, current);
+      } catch {
+        throw new ResolveError("Bad redirect location", 502);
+      }
+      continue;
+    }
+    const length = Number(res.headers.get("content-length"));
+    return {
+      finalUrl: current.toString(),
+      status: res.status,
+      contentType: res.headers.get("content-type") || "",
+      isAttachment: /attachment/i.test(res.headers.get("content-disposition") || ""),
+      contentLength: Number.isFinite(length) && length > 0 ? length : null,
+      redirects: hop
+    };
+  }
+  throw new ResolveError("Too many redirects", 502);
+}
+
+// api/pengu.ts
+var isBlockedUrl = (url) => /framextv/i.test(url);
+function tvCatalogIds(manifest) {
+  const catalogs = manifest?.catalogs;
+  if (!Array.isArray(catalogs)) return [];
+  const ids = [];
+  for (const entry of catalogs) {
+    const c = entry;
+    if (!c || c.type !== "tv" || typeof c.id !== "string" || !c.id) continue;
+    const needsExtra = Array.isArray(c.extra) && c.extra.some((e) => e?.isRequired);
+    if (needsExtra) continue;
+    if (!ids.includes(c.id)) ids.push(c.id);
+  }
+  return ids;
+}
+function metasToChannels(data) {
+  const metas = data?.metas;
+  if (!Array.isArray(metas)) return [];
+  const channels = [];
+  for (const entry of metas) {
+    const m = entry;
+    if (!m || typeof m.id !== "string" && typeof m.id !== "number" || m.id === "") continue;
+    const title = [m.name, m.title].find((t) => typeof t === "string" && t.trim() !== "");
+    channels.push({ id: String(m.id), title: (title ?? "Channel").trim() });
+  }
+  return channels;
+}
+function pickStream(data) {
+  const streams = data?.streams;
+  if (!Array.isArray(streams)) return null;
+  let best = null;
+  for (const entry of streams) {
+    const s = entry;
+    const url = [s?.url, s?.externalUrl].find((u) => typeof u === "string" && u !== "");
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    if (isBlockedUrl(url) || /torrent|magnet/i.test(url)) continue;
+    const rank = /\.m3u8(?:[?#]|$)/i.test(url) ? 0 : url.includes("pengu.uk/play") ? 1 : 2;
+    if (!best || rank < best.rank) best = { url, rank };
+  }
+  return best ? { url: best.url, isIframe: best.url.includes("pengu.uk/play") } : null;
+}
+
+// api/app.ts
 function createApp() {
   const app = new Hono3();
+  const penguBase = () => {
+    const manifestUrl = process.env.MANIFEST_URL_1?.trim();
+    if (!manifestUrl) {
+      throw new Error("MANIFEST_URL_1 is not configured");
+    }
+    return manifestUrl.replace(/\/manifest\.json(?:\?.*)?$/i, "").replace(/\/+$/, "");
+  };
+  const cncverseBase = () => {
+    const manifestUrl = process.env.MANIFEST_URL_2?.trim();
+    if (!manifestUrl) {
+      throw new Error("MANIFEST_URL_2 is not configured");
+    }
+    return manifestUrl.replace(/\/manifest\.json(?:\?.*)?$/i, "").replace(/\/+$/, "");
+  };
+  let epgCache = null;
+  app.get("/api/epg/current", async (c) => {
+    if (epgCache && Date.now() - epgCache.timestamp < 12e4) {
+      return c.json({ programmes: epgCache.data });
+    }
+    try {
+      const response = await fetch(
+        "https://iptv-epg.org/files/epg-us.xml",
+        { signal: AbortSignal.timeout(25e3) }
+      );
+      if (!response.ok) {
+        throw new Error("EPG source unavailable");
+      }
+      const xml = await response.text();
+      const programmes = {};
+      const now = Date.now();
+      const decodeXmlText = (value) => value.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+      const parseXmlDate = (value) => {
+        const match2 = value.match(
+          /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\s*([+-]\d{4})?/
+        );
+        if (!match2) return 0;
+        const [, year, month, day, hour, minute, second, zone] = match2;
+        const utc = Date.UTC(
+          Number(year),
+          Number(month) - 1,
+          Number(day),
+          Number(hour),
+          Number(minute),
+          Number(second)
+        );
+        if (!zone) return utc;
+        const sign = zone[0] === "+" ? 1 : -1;
+        const offset = (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(3, 5))) * 6e4;
+        return utc - sign * offset;
+      };
+      const programmeRegex = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
+      for (const match2 of xml.matchAll(programmeRegex)) {
+        const attrs = match2[1];
+        const body = match2[2];
+        const channelId = attrs.match(/\bchannel="([^"]+)"/)?.[1];
+        const startText = attrs.match(/\bstart="([^"]+)"/)?.[1];
+        const stopText = attrs.match(/\bstop="([^"]+)"/)?.[1];
+        const title = body.match(/<title[^>]*>([\s\S]*?)<\/title>/)?.[1];
+        if (!channelId || !startText || !stopText || !title) continue;
+        const start = parseXmlDate(startText);
+        const stop = parseXmlDate(stopText);
+        if (start <= now && stop > now) {
+          programmes[channelId] = {
+            title: decodeXmlText(title),
+            start,
+            stop
+          };
+        }
+      }
+      epgCache = { data: programmes, timestamp: now };
+      return c.json({ programmes });
+    } catch (err) {
+      console.error("EPG fetch failed:", err);
+      return c.json({ programmes: {} }, 502);
+    }
+  });
   app.get("/api/tv/channels", async (c) => {
     try {
-      const penguUrl = "https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D";
-      const res = await fetch(`${penguUrl}/stream/tv/live.json`);
-      if (!res.ok) return c.json({ channels: [], success: false }, 200);
-      const data = await res.json();
-      const channels = (data.streams || []).map((s) => ({
-        title: s.title || s.name || "Live Channel",
-        url: s.url || s.externalUrl,
-        source: "PenguPlay"
-      }));
+      const base = penguBase();
+      const manifestRes = await fetch(`${base}/manifest.json`, { signal: AbortSignal.timeout(1e4) });
+      if (!manifestRes.ok) return c.json({ channels: [], success: false });
+      const catalogIds = tvCatalogIds(await manifestRes.json());
+      const catalogs = await Promise.all(
+        catalogIds.map(
+          (id) => fetch(`${base}/catalog/tv/${encodeURIComponent(id)}.json`, { signal: AbortSignal.timeout(1e4) }).then((r) => r.ok ? r.json() : null).catch(() => null)
+        )
+      );
+      const seen = /* @__PURE__ */ new Set();
+      const channels = catalogs.flatMap((data) => metasToChannels(data)).filter((ch) => !seen.has(ch.id) && !!seen.add(ch.id));
       return c.json({ channels, success: true });
     } catch (err) {
       console.error("TV channels error:", err);
       return c.json({ channels: [], success: false });
+    }
+  });
+  app.get("/api/tv/stream", async (c) => {
+    const id = c.req.query("id");
+    if (!id || !/^[^\s/?#\\]{1,200}$/.test(id)) return c.json({ error: "Invalid channel id" }, 400);
+    try {
+      const res = await fetch(`${penguBase()}/stream/tv/${encodeURIComponent(id)}.json`, {
+        signal: AbortSignal.timeout(15e3)
+      });
+      if (!res.ok) return c.json({ error: "No stream for that channel" }, 404);
+      const stream = pickStream(await res.json());
+      if (!stream) return c.json({ error: "No playable stream for that channel" }, 404);
+      return c.json({ ...stream, success: true });
+    } catch (err) {
+      console.error("TV stream error:", err);
+      return c.json({ error: "Failed to load channel" }, 502);
     }
   });
   app.get("/api/ppv", async (c) => {
@@ -1977,46 +2226,17 @@ function createApp() {
       return c.json({ error: "Failed to load PPV data" }, 500);
     }
   });
-  app.get("/api/streams/manifest", async (c) => {
-    try {
-      const MANIFEST_URLS = [
-        process.env.MANIFEST_URL_1 || "https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D"
-      ];
-      return c.json({ urls: MANIFEST_URLS, success: true });
-    } catch (err) {
-      console.error("Manifest error:", err);
-      return c.json({ error: "Failed to load streams" }, 500);
-    }
-  });
-  app.get("/api/channels", async (c) => {
-    try {
-      const baseUrl = process.env.MANIFEST_URL_1 || "https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D";
-      const cleanBase = baseUrl.replace("/manifest.json", "");
-      const catalogUrl = `${cleanBase}/catalog/tv/unknown.json`;
-      const res = await fetch(catalogUrl, { signal: AbortSignal.timeout(1e4) });
-      if (!res.ok) {
-        console.log("Pengu catalog fetch failed:", res.status);
-        return c.json({ channels: [] });
-      }
-      const data = await res.json();
-      const channels = (data.metas || []).map((meta) => ({
-        title: meta.name || meta.title || "Channel",
-        // Construct a Pengu stream URL for this TV content
-        url: `${cleanBase}/stream/tv/${meta.id}.json`,
-        id: meta.id,
-        type: "tv"
-      }));
-      return c.json({ channels });
-    } catch (err) {
-      console.error("Error fetching channels:", err);
-      return c.json({ channels: [] });
-    }
+  app.get("/api/streams/manifest", (c) => {
+    return c.json({
+      urls: [],
+      sources: ["Pengu", "CNCVerse"],
+      success: true
+    });
   });
   async function getImdbToTmdbId(imdbId, type) {
     try {
       const tmdbKey = process.env.TMDB_API_KEY;
       if (!tmdbKey) return null;
-      const endpoint = type === "series" ? "tv" : "movie";
       const url = `https://api.themoviedb.org/3/find/${imdbId}?api_key=${tmdbKey}&external_source=imdb_id`;
       const res = await fetch(url, { signal: AbortSignal.timeout(5e3) });
       if (!res.ok) return null;
@@ -2041,65 +2261,55 @@ function createApp() {
       if (!id) {
         return c.json({ error: "Missing id parameter" }, 400);
       }
-      let endpoint = `/stream/movie/${id}.json`;
-      if (type === "series") {
-        endpoint = `/stream/series/${id}:${season}:${episode}.json`;
+      if (type !== "movie" && type !== "series") {
+        return c.json({ error: "Unsupported media type" }, 400);
       }
-      const MANIFEST_URLS = [
-        process.env.MANIFEST_URL_1 || "https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D"
+      const tmdbId = /^\d+$/.test(id) ? id : await getImdbToTmdbId(id, type);
+      const manifestSources = [
+        { name: "Pengu", baseUrl: penguBase() },
+        { name: "CNCVerse", baseUrl: cncverseBase() }
       ];
-      const promises = MANIFEST_URLS.map((baseUrl) => {
-        const cleanBase = baseUrl.replace("/manifest.json", "");
-        const fullUrl = `${cleanBase}/stream/${type}/${id}${type === "series" ? `:${season}:${episode}` : ""}.json`;
-        console.log(`Fetching streams from: ${fullUrl}`);
-        return Promise.race([
-          fetch(fullUrl, { signal: AbortSignal.timeout(15e3) }).then((r) => {
-            if (!r.ok) {
-              console.log(`Response not ok from ${baseUrl}: ${r.status}`);
-              return null;
+      const streamId = type === "series" ? `${encodeURIComponent(id)}:${encodeURIComponent(season)}:${encodeURIComponent(episode)}` : encodeURIComponent(id);
+      const results = await Promise.all(
+        manifestSources.map(async ({ name, baseUrl }) => {
+          const fullUrl = `${baseUrl}/stream/${type}/${streamId}.json`;
+          console.log(`Fetching ${name} streams from: ${fullUrl}`);
+          try {
+            const response = await fetch(fullUrl, {
+              signal: AbortSignal.timeout(15e3)
+            });
+            if (!response.ok) {
+              const errorBody = await response.text();
+              console.warn(`${name} response:`, {
+                status: response.status,
+                body: errorBody.slice(0, 500)
+              });
+              return [];
             }
-            return r.json();
-          }).then((data) => {
-            const streams = data?.streams || [];
-            console.log(`Got ${streams.length} streams from ${baseUrl}`);
-            return streams;
-          }).catch((err) => {
-            console.error(`Error fetching from ${baseUrl}:`, err.message);
+            const data = await response.json();
+            const streams = Array.isArray(data?.streams) ? data.streams : [];
+            console.log(`${name} returned ${streams.length} streams`);
+            return streams.map((stream) => {
+              const streamUrl = typeof stream?.url === "string" ? stream.url : typeof stream?.externalUrl === "string" ? stream.externalUrl : "";
+              const isDirectMedia = /\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|ogg)(?:[?#]|$)/i.test(
+                streamUrl
+              );
+              return {
+                ...stream,
+                ...streamUrl ? { url: streamUrl } : {},
+                source: name,
+                isIframe: stream.isIframe ?? !isDirectMedia
+              };
+            }).filter(
+              (stream) => /^https?:\/\//i.test(stream.url || "")
+            );
+          } catch (err) {
+            console.error(`${name} fetch failed:`, err);
             return [];
-          }),
-          new Promise((resolve) => setTimeout(() => resolve([]), 6e3))
-        ]);
-      });
-      console.log("Starting parallel fetches for", MANIFEST_URLS.length, "manifests");
-      const results = await Promise.allSettled(promises);
-      let allStreams = results.filter((r) => r.status === "fulfilled").map((r) => r.value).flat();
-      try {
-        const tmdbId = await getImdbToTmdbId(id, type);
-        if (tmdbId) {
-          let cinemaosUrl = "";
-          if (type === "movie") {
-            cinemaosUrl = `https://cinemaos.tech/player/${tmdbId}?theme=ffffff`;
-          } else if (type === "series") {
-            cinemaosUrl = `https://cinemaos.tech/player/${tmdbId}/${season}/${episode}?theme=ffffff`;
           }
-          if (cinemaosUrl) {
-            const cinemaosStream = {
-              name: "\u{1F3AC} CinemaOS",
-              title: "\u{1F3AC} CinemaOS",
-              url: cinemaosUrl,
-              isIframe: true,
-              quality: "HD",
-              description: "CinemaOS - Alternative player source"
-            };
-            allStreams.push(cinemaosStream);
-            console.log("Added CinemaOS stream for TMDB ID:", tmdbId);
-          }
-        } else {
-          console.log("Could not convert IMDb to TMDB ID for CinemaOS");
-        }
-      } catch (err) {
-        console.error("CinemaOS integration error:", err);
-      }
+        })
+      );
+      let allStreams = results.flat();
       if (type === "movie") {
         const sportsKeywords = ["\u26BD", "\u{1F3C0}", "\u{1F3BE}", "\u26BE", "\u{1F3C8}", "\u{1F3AF}", "\u{1F3B1}", "sports", "espn", "nfl", "nba", "premier", "bundesliga", "champions", "laliga", "\u{1F4E1}", "channel"];
         allStreams = allStreams.filter((stream) => {
@@ -2108,13 +2318,15 @@ function createApp() {
         });
       }
       const viableStreams = allStreams.filter((stream) => {
-        const url = stream.url || stream.externalUrl || "";
-        const title = (stream.title || stream.name || "").toLowerCase();
-        if (url.includes("torrent") || url.includes("magnet")) return false;
-        if (url.includes("framextv") || url.includes("pengu.uk/play") || url.includes("cinemaos.tech")) return true;
-        if (url.includes(".m3u8") || url.includes(".mp4")) {
+        const url = typeof stream.url === "string" ? stream.url : typeof stream.externalUrl === "string" ? stream.externalUrl : "";
+        if (!/^https?:\/\//i.test(url)) return false;
+        if (isBlockedUrl(url)) return false;
+        if (/torrent|magnet/i.test(url)) return false;
+        if (url.includes("pengu.uk/play")) return true;
+        if (/\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|ogg)(?:[?#]|$)/i.test(url)) {
           return true;
         }
+        if (stream.source === "CNCVerse") return true;
         return false;
       });
       const seen = /* @__PURE__ */ new Set();
@@ -2141,11 +2353,102 @@ function createApp() {
         const bPengu = bUrl.includes("pengu.uk/play");
         const aCinema = aUrl.includes("cinemaos.tech");
         const bCinema = bUrl.includes("cinemaos.tech");
-        if (aPengu !== bPengu) return aPengu ? -1 : 1;
         if (aCinema !== bCinema) return aCinema ? -1 : 1;
+        if (aPengu !== bPengu) return aPengu ? -1 : 1;
         return 0;
       });
-      return c.json({ streams: sorted, success: true });
+      const febboxToken = process.env.FEBBOX_TOKEN?.trim();
+      const cineSrcParams = new URLSearchParams({
+        quality: "1080",
+        autoplay: "true"
+      });
+      if (febboxToken) {
+        cineSrcParams.set("febbox", febboxToken);
+      }
+      const cineSrcUrl = type === "series" ? `https://cinesrc.st/embed/tv/${tmdbId}?s=${season}&e=${episode}&${cineSrcParams.toString()}` : `https://cinesrc.st/embed/movie/${tmdbId}?${cineSrcParams.toString()}`;
+      const providerId = encodeURIComponent(id);
+      const tmdbProviderId = tmdbId ? encodeURIComponent(tmdbId) : "";
+      const providerStreams = [
+        // Existing sources
+        ...tmdbProviderId ? [
+          {
+            title: "CineSrc",
+            name: "CineSrc",
+            url: cineSrcUrl,
+            isIframe: true,
+            type: "iframe"
+          },
+          {
+            title: "FlaxMovies",
+            name: "FlaxMovies",
+            url: type === "series" ? `https://flaxmovies.xyz/embed/tv/${tmdbProviderId}/${season}/${episode}` : `https://flaxmovies.xyz/embed/movie/${tmdbProviderId}`,
+            isIframe: true,
+            type: "iframe"
+          },
+          {
+            title: "VidCine",
+            name: "VidCine",
+            url: type === "series" ? `https://player.vidcine.net/embed/tv/${tmdbProviderId}/${season}/${episode}` : `https://player.vidcine.net/embed/movie/${tmdbProviderId}`,
+            isIframe: true,
+            type: "iframe"
+          },
+          // New TMDB-based sources
+          {
+            title: "PrimeSrc",
+            name: "PrimeSrc",
+            url: type === "series" ? `https://primesrc.me/embed/tv?tmdb=${tmdbProviderId}&season=${season}&episode=${episode}` : `https://primesrc.me/embed/movie?tmdb=${tmdbProviderId}`,
+            isIframe: true,
+            type: "iframe"
+          },
+          {
+            title: "Cinezo",
+            name: "Cinezo",
+            url: type === "series" ? `https://player.cinezo.live/embed/tv/${tmdbProviderId}/${season}/${episode}` : `https://player.cinezo.live/embed/movie/${tmdbProviderId}`,
+            isIframe: true,
+            type: "iframe"
+          },
+          {
+            title: "Cinextream",
+            name: "Cinextream",
+            url: type === "series" ? `https://cinextream.net/api/embed/tv/${tmdbProviderId}/${season}/${episode}?player=vidly` : `https://cinextream.cc/api/embed/movie/${tmdbProviderId}`,
+            isIframe: true,
+            type: "iframe"
+          },
+          {
+            title: "Vidora",
+            name: "Vidora",
+            url: type === "series" ? `https://vidora.ac/tv/${tmdbProviderId}/${season}/${episode}` : `https://vidora.ac/movie/${tmdbProviderId}`,
+            isIframe: true,
+            type: "iframe"
+          }
+        ] : [],
+        // Sources accepting the original TMDB or IMDb ID
+        {
+          title: "VidCore",
+          name: "VidCore",
+          url: type === "series" ? `https://vidcore.org/embed/tv/${tmdbProviderId}/${season}/${episode}` : `https://vidcore.org/embed/movie/${tmdbProviderId}`,
+          isIframe: true,
+          type: "iframe"
+        },
+        {
+          title: "VidZen",
+          name: "VidZen",
+          url: type === "series" ? `https://vidzen.fun/tv/${tmdbProviderId}/${season}/${episode}` : `https://vidzen.fun/movie/${tmdbProviderId}`,
+          isIframe: true,
+          type: "iframe"
+        },
+        {
+          title: "Nxsha",
+          name: "Nxsha",
+          url: type === "series" ? `https://web.nxsha.app/embed/tv/${providerId}/${season}/${episode}` : `https://web.nxsha.app/embed/movie/${providerId}`,
+          isIframe: true,
+          type: "iframe"
+        }
+      ];
+      return c.json({
+        streams: [...providerStreams, ...sorted],
+        success: true
+      });
     } catch (err) {
       console.error("Stream search error:", err);
       return c.json({ error: "Failed to search streams", streams: [] }, 500);
@@ -2200,100 +2503,121 @@ function createApp() {
       return c.json({ error: "Search failed" }, 500);
     }
   });
-  app.get("/api/tmdb/details/:id/:type", async (c) => {
+  app.get("/api/resolve", async (c) => {
+    const url = c.req.query("url");
+    if (!url) return c.json({ error: "url required" }, 400);
     try {
-      const id = c.req.param("id");
-      const type = c.req.param("type");
-      const TMDB_KEY = process.env.TMDB_API_KEY;
-      if (!TMDB_KEY) {
-        return c.json({ error: "TMDB not configured" }, 500);
-      }
-      const res = await fetch(
-        `https://api.themoviedb.org/3/${type}/${id}/external_ids?api_key=${TMDB_KEY}`
-      );
-      if (!res.ok) {
-        return c.json({ error: "Failed to fetch TMDB details" }, 500);
-      }
-      const data = await res.json();
-      return c.json({ imdb_id: data.imdb_id, ...data });
+      const info = await resolveMedia(url);
+      c.header("Cache-Control", "private, max-age=60");
+      return c.json(info);
     } catch (err) {
-      console.error("TMDB details error:", err);
-      return c.json({ error: "Failed to fetch details" }, 500);
+      if (err instanceof ResolveError) {
+        return c.json({ error: err.message }, err.status);
+      }
+      console.error("Resolve error:", err);
+      return c.json({ error: "Could not resolve URL" }, 502);
     }
   });
-  const videoCache = /* @__PURE__ */ new Map();
+  const isPrivateAddress = (address) => {
+    const value = address.toLowerCase().split("%")[0];
+    if (isIP2(value) === 4) {
+      const parts = value.split(".").map(Number);
+      const [a, b] = parts;
+      return a === 0 || a === 10 || a === 127 || a >= 224 || a === 100 && b >= 64 && b <= 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 192 && b === 0 || a === 192 && b === 2 || a === 198 && (b === 18 || b === 19 || b === 51) || a === 203 && b === 0;
+    }
+    if (isIP2(value) === 6) {
+      if (value.startsWith("::ffff:")) {
+        const mapped = value.slice(7);
+        return isIP2(mapped) === 4 ? isPrivateAddress(mapped) : true;
+      }
+      return !(value.startsWith("2") || value.startsWith("3")) || value.startsWith("2001:db8:");
+    }
+    return true;
+  };
+  const assertPublicHttpUrl = async (value) => {
+    let parsed;
+    try {
+      parsed = new URL(value);
+    } catch {
+      throw new Error("Invalid stream URL");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port && parsed.port !== "80" && parsed.port !== "443") {
+      throw new Error("Only public HTTP(S) stream URLs are allowed");
+    }
+    const hostname = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local") || hostname.endsWith(".internal")) {
+      throw new Error("Private network destinations are not allowed");
+    }
+    const ipVersion = isIP2(hostname);
+    const addresses = ipVersion ? [{ address: hostname }] : await lookup(hostname, { all: true, verbatim: true });
+    if (!addresses.length || addresses.some((item) => isPrivateAddress(item.address))) {
+      throw new Error("Private network destinations are not allowed");
+    }
+    return parsed;
+  };
   app.get("/api/video", async (c) => {
     try {
-      const url = c.req.query("url");
+      const rawUrl = c.req.query("url");
       const range = c.req.header("range");
-      if (!url) return c.json({ error: "URL required" }, 400);
-      const cacheKey = url;
-      const cached = videoCache.get(cacheKey);
-      const now = Date.now();
-      if (cached && now - cached.ts < 6e5) {
-        const data = cached.data;
-        if (range) {
-          const parts = range.replace(/bytes=/, "").split("-");
-          const start = parseInt(parts[0]);
-          const end = parts[1] ? parseInt(parts[1]) : data.byteLength - 1;
-          return c.body(data.slice(start, end + 1), 206, {
-            "Content-Type": "video/mp4",
-            "Content-Length": String(end - start + 1),
-            "Content-Range": `bytes ${start}-${end}/${data.byteLength}`,
-            "Accept-Ranges": "bytes",
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Expose-Headers": "Content-Length, Content-Range"
-          });
-        }
-        return c.body(data, 200, {
-          "Content-Type": "video/mp4",
-          "Content-Length": String(data.byteLength),
-          "Accept-Ranges": "bytes",
-          "Access-Control-Allow-Origin": "*"
-        });
+      if (!rawUrl) return c.json({ error: "URL required" }, 400);
+      if (range && !/^bytes=\d*-\d*$/.test(range)) {
+        return c.json({ error: "Only a single byte range is supported" }, 400);
       }
-      const agents = [
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "VLC/3.0.0",
-        "ffmpeg"
-      ];
-      const ua = agents[Math.floor(Math.random() * agents.length)];
-      const res = await fetch(url, {
-        headers: {
-          "User-Agent": ua,
-          "Referer": url,
-          "Range": range || "bytes=0-",
-          "Connection": "keep-alive"
-        }
-      });
-      if (!res.ok) return c.json({ error: `CDN error: ${res.status}` }, res.status);
-      const buffer = await res.arrayBuffer();
-      videoCache.set(cacheKey, { data: buffer, ts: now });
-      const contentLength = buffer.byteLength;
-      if (range) {
-        const parts = range.replace(/bytes=/, "").split("-");
-        const start = parseInt(parts[0]) || 0;
-        const end = parts[1] ? parseInt(parts[1]) : contentLength - 1;
-        return c.body(buffer.slice(start, end + 1), 206, {
-          "Content-Type": "video/mp4",
-          "Content-Length": String(end - start + 1),
-          "Content-Range": `bytes ${start}-${end}/${contentLength}`,
-          "Accept-Ranges": "bytes",
-          "Access-Control-Allow-Origin": "*",
-          "Access-Control-Expose-Headers": "Content-Length, Content-Range"
+      let target = await assertPublicHttpUrl(rawUrl);
+      let upstream = null;
+      for (let redirects = 0; redirects <= 5; redirects += 1) {
+        upstream = await fetch(target.toString(), {
+          method: "GET",
+          redirect: "manual",
+          signal: AbortSignal.timeout(3e4),
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; StreamFinder/1.0)",
+            "Accept": "*/*",
+            ...range ? { Range: range } : {}
+          }
         });
+        if (upstream.status < 300 || upstream.status >= 400) break;
+        const location = upstream.headers.get("location");
+        if (!location || redirects === 5) {
+          return c.json({ error: "The stream redirected too many times" }, 502);
+        }
+        await upstream.body?.cancel();
+        target = await assertPublicHttpUrl(new URL(location, target).toString());
       }
-      return c.body(buffer, 200, {
-        "Content-Type": "video/mp4",
-        "Content-Length": String(contentLength),
-        "Accept-Ranges": "bytes",
-        "Access-Control-Allow-Origin": "*"
+      if (!upstream) return c.json({ error: "Stream source did not respond" }, 502);
+      if (range && upstream.status === 200) {
+        await upstream.body?.cancel();
+        return c.json({ error: "This stream source does not support byte-range requests" }, 502);
+      }
+      const headers = new Headers();
+      for (const name of [
+        "content-type",
+        "content-length",
+        "content-range",
+        "accept-ranges",
+        "etag",
+        "last-modified"
+      ]) {
+        const value = upstream.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+      if (!headers.has("content-type")) {
+        headers.set("content-type", "application/octet-stream");
+      }
+      if (upstream.status === 206 && !headers.has("accept-ranges")) {
+        headers.set("accept-ranges", "bytes");
+      }
+      headers.set("Access-Control-Allow-Origin", "*");
+      headers.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
+      headers.set("Cache-Control", "no-store");
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers
       });
     } catch (err) {
-      console.error("Video proxy error:", err);
-      return c.json({ error: err.message }, 500);
+      const message = err instanceof Error ? err.message : "Video proxy failed";
+      console.error("Video proxy error:", message);
+      return c.json({ error: message }, 502);
     }
   });
   return app;
@@ -2316,8 +2640,8 @@ var handler = async (event) => {
     if (event.body) {
       body = event.isBase64Encoded ? Buffer.from(event.body, "base64").toString() : event.body;
     }
-    const request = new Request(url, { method, headers, body });
-    const response = await app.fetch(request);
+    const request2 = new Request(url, { method, headers, body });
+    const response = await app.fetch(request2);
     const responseBody = await response.text();
     const responseHeaders = {};
     response.headers.forEach((value, key) => {
