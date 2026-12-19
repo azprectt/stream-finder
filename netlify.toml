@@ -5,7 +5,6 @@
 
 [functions]
   node_bundler = "esbuild"
-  external_node_modules = ["@vyla-entertainment/sdk"]
 
 # Send Vyla API requests to its dedicated function before the general API rule.
 [[redirects]]

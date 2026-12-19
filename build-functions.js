@@ -20,11 +20,7 @@ for (const entryPoint of functions) {
     target: 'node20',
     format: 'esm',
     outfile: outputName,
-
-    // Keep Vyla's ESM package intact. Netlify will include it as a
-    // runtime dependency instead of trying to fold its top-level await
-    // into this function bundle.
-    external: ['@vyla-entertainment/sdk'],
+    packages: 'bundle',
 
     logLevel: 'info',
     loader: { '.ts': 'ts' },
