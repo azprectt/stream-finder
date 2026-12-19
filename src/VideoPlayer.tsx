@@ -402,22 +402,21 @@ export function VideoPlayer({
 
       {/* iframe: only rendered when there is a src, so "Unable to load player" can't appear beside it */}
       {playback?.mode === 'iframe' && (
-        <iframe
-          ref={iframeRef}
-          key={playback.src}
-          src={playback.src}
-          sandbox={isPPV
-            ? "allow-scripts allow-same-origin allow-forms allow-presentation"
-            : "allow-scripts allow-same-origin allow-forms"}
-          width="100%"
-          height="100%"
-          frameBorder="0"
-          allowFullScreen
-          allow="autoplay; encrypted-media; audio *; fullscreen; picture-in-picture"
-          title={title || 'Movie Embed Player'}
-          style={{ position: 'absolute', inset: 0, display: 'block', width: '100%', height: '100%', border: 0 }}
-        />
-      )}
+        {playback?.mode === 'iframe' && (
+  <iframe
+    ref={iframeRef}
+    key={`${playback.src}:${isPPV ? 'ppv' : 'std'}`}
+    src={playback.src}
+    sandbox={isPPV ? undefined : 'allow-scripts allow-same-origin allow-forms'}
+    width="100%"
+    height="100%"
+    frameBorder="0"
+    allowFullScreen
+    allow="autoplay; encrypted-media; audio *; fullscreen; picture-in-picture"
+    title={title || 'Movie Embed Player'}
+    style={{ position: 'absolute', inset: 0, display: 'block', width: '100%', height: '100%', border: 0 }}
+  />
+)}
 
       {/* Playback error overlay (video/HLS only) */}
       {playback?.mode === 'video' && !isMkvStream(src, contentType) && error && (
