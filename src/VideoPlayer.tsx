@@ -343,6 +343,8 @@ export function VideoPlayer({
         maxHeight: cssFullscreen ? '100vh' : undefined,
         overflow: 'hidden',
         background: '#000',
+        minWidth: isFullscreen ? '100vw' : undefined,
+        minHeight: isFullscreen ? '100vh' : undefined,
         aspectRatio: isFullscreen ? 'auto' : '16 / 9',
         width: isFullscreen ? '100vw' : '100%',
         height: isFullscreen ? '100vh' : 'auto',
@@ -393,7 +395,7 @@ export function VideoPlayer({
           controls
           autoPlay
           playsInline
-          style={{ width: '100%', height: '100%' }}
+          style={{ position: 'absolute', inset: 0, display: 'block', width: '100%', height: '100%' }}
         />
       )}
 
@@ -410,7 +412,7 @@ export function VideoPlayer({
           allowFullScreen
           allow="autoplay; encrypted-media; audio *; fullscreen; picture-in-picture"
           title={title || 'Movie Embed Player'}
-          style={{ display: 'block' }}
+          style={{ position: 'absolute', inset: 0, display: 'block', width: '100%', height: '100%', border: 0 }}
         />
       )}
 
