@@ -17,6 +17,7 @@ interface Stream {
   poster?: string;
   imdbID?: string;
   isIframe?: boolean;
+  isPPVStream?: boolean;
 }
 
 // Get manifest URLs from secure backend
@@ -871,6 +872,7 @@ useEffect(() => {
                     title={selectedStream.title || selectedStream.name}
                     isLive={liveChannels.some(ch => ch.url === selectedStream.url)}
                     isIframe={selectedStream.isIframe}
+                    isPPV={selectedStream.isPPVStream}
                   />
                 </div>
                 {streams.length > 0 && (
@@ -1144,7 +1146,8 @@ useEffect(() => {
                             title: stream.name,
                             url: stream.iframe,
                             externalUrl: stream.iframe,
-                            isIframe: true
+                            isIframe: true,
+                            isPPVStream: true
                           });
                           setPlayerOpen(true);
                         }}
