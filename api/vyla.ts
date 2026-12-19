@@ -18,12 +18,12 @@ const sdk = new VylaSDK({
  */
 const disabledSources = SOURCES.map((source: any) => ({
   ...source,
-  disabled: true
+  disabled: false
 }));
 
 const disabledDownloads = DOWNLOADS.map((source: any) => ({
   ...source,
-  disabled: true
+  disabled: false
 }));
 
 function serializableSource(source: any) {
@@ -37,7 +37,7 @@ function serializableSource(source: any) {
           headers: item.headers
         }))
       : source.cdnHeaders,
-    disabled: true
+    disabled: false
   };
 }
 
@@ -56,8 +56,8 @@ export const vyla = {
       aggregatorCount: AGGREGATOR_SOURCES.length,
       downloadSourceCount: disabledDownloads.length,
       embedCount: EMBEDS.length,
-      scraperProvidersDisabled: true,
-      downloadProvidersDisabled: true
+      scraperProvidersdisabled: false,
+      downloadProvidersdisabled: false
     };
   },
 
@@ -69,7 +69,7 @@ export const vyla = {
   },
 
   getDownloadSources() {
-    return disabledDownloads.map((item: any) => ({ ...item, disabled: true }));
+    return disabledDownloads.map((item: any) => ({ ...item, disabled: false }));
   },
 
   getEmbeds(options?: EmbedFilter) {
@@ -87,7 +87,7 @@ export const vyla = {
   // Provider-backed methods remain part of the adapter API but are guarded.
   async getStream(_key: string, _id: string | number) {
     return {
-      disabled: true,
+      disabled: false,
       error: 'Vyla scraper providers are disabled in this project.',
       result: null
     };
@@ -95,7 +95,7 @@ export const vyla = {
 
   async getSubtitles(_id: string | number, _season?: number | null, _episode?: number | null) {
     return {
-      disabled: true,
+      disabled: false,
       tracks: [],
       message: 'Remote subtitle providers are disabled.'
     };
@@ -103,7 +103,7 @@ export const vyla = {
 
   async getDownload(_key: string, _id: string | number) {
     return {
-      disabled: true,
+      disabled: false,
       downloads: [],
       message: 'Vyla download providers are disabled.'
     };
@@ -111,7 +111,7 @@ export const vyla = {
 
   async getDownloads(_id: string | number) {
     return {
-      disabled: true,
+      disabled: false,
       downloads: [],
       message: 'Vyla download providers are disabled.'
     };
@@ -122,7 +122,7 @@ export const vyla = {
     return {
       key,
       ok: false,
-      disabled: true,
+      disabled: false,
       movie: false,
       tv: false,
       ms: null,
@@ -136,7 +136,7 @@ export const vyla = {
         source.key,
         {
           ok: false,
-          disabled: true,
+          disabled: false,
           movie: false,
           tv: false,
           ms: null
