@@ -10,7 +10,18 @@ const sdk = new VylaSDK({
   flareSolverrUrl: process.env.FLARESOLVERR_URL || undefined
 });
 
+// This integration is configured to expose every registered provider. Clear
+// the SDK's per-entry disabled flags before any active-source helper is used.
+function activateEveryConfiguredProvider() {
+  for (const source of sdk.getSources(false)) source.disabled = false;
+  for (const source of sdk.getDownloadSources(false)) source.disabled = false;
+}
+
+activateEveryConfiguredProvider();
+
 type EmbedOptions = boolean | { ads?: boolean | null } | undefined;
+
+type MediaType = 'movie' | 'series';
 
 function toSerializable<T>(value: T): T {
   const serialized = JSON.stringify(value, (_key, item) => {
@@ -21,10 +32,6 @@ function toSerializable<T>(value: T): T {
   });
 
   return serialized === undefined ? value : JSON.parse(serialized);
-}
-
-function getSourceCatalog(dedicated?: boolean | null) {
-  return toSerializable(sdk.getSources(false, dedicated ?? null));
 }
 
 export function parseOptionalPositiveInt(value?: string | null): number | null {
@@ -41,11 +48,60 @@ export function parseOptionalPositiveInt(value?: string | null): number | null {
   return parsed;
 }
 
+/** Convert IMDb IDs for SDK methods whose documentation requires a TMDB ID. */
+export async function toTmdbId(id: string | number, mediaType: MediaType): Promise<string> {
+  const value = String(id).trim();
+  if (!/^tt\d+$/.test(value)) return value;
+
+  const key = process.env.TMDB_API_KEY;
+  if (!key) return value;
+
+  try {
+    const response = await fetch(
+      `https://api.themoviedb.org/3/find/${encodeURIComponent(value)}?api_key=${encodeURIComponent(key)}&external_source=imdb_id`,
+      { signal: AbortSignal.timeout(7000) }
+    );
+    if (!response.ok) return value;
+
+    const data = await response.json();
+    const result = mediaType === 'series'
+      ? data.tv_results?.[0]
+      : data.movie_results?.[0];
+
+    return result?.id ? String(result.id) : value;
+  } catch {
+    return value;
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`Provider timed out after ${timeoutMs}ms`)),
+          timeoutMs
+        );
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+function sourceCatalog(dedicated?: boolean | null) {
+  activateEveryConfiguredProvider();
+  return toSerializable(sdk.getSources(false, dedicated ?? null));
+}
+
 export const vyla = {
   status() {
+    activateEveryConfiguredProvider();
     const sources = sdk.getSources(false);
     const embeds = sdk.getEmbeds();
-    const downloads = sdk.getDownloadSources();
+    const downloads = sdk.getDownloadSources(false);
 
     return {
       installed: true,
@@ -63,17 +119,19 @@ export const vyla = {
         'providerScraping',
         'streamResolution',
         'subtitleRetrieval',
-        'thirdPartyDownloads'
+        'thirdPartyDownloads',
+        'sourceHealth'
       ]
     };
   },
 
   getSources(dedicated?: boolean | null) {
-    return getSourceCatalog(dedicated);
+    return sourceCatalog(dedicated);
   },
 
   getDownloadSources() {
-    return toSerializable(sdk.getDownloadSources());
+    activateEveryConfiguredProvider();
+    return toSerializable(sdk.getDownloadSources(false));
   },
 
   getEmbeds(options?: EmbedOptions) {
@@ -82,26 +140,29 @@ export const vyla = {
     );
   },
 
-  getEmbedUrl(
+  async getEmbedUrl(
     key: string,
     id: string | number,
     season?: number | null,
-    episode?: number | null
+    episode?: number | null,
+    mediaType: MediaType = 'movie'
   ) {
-    return toSerializable(sdk.getEmbedUrl(key, id, season, episode));
+    const tmdbId = await toTmdbId(id, mediaType);
+    return toSerializable(sdk.getEmbedUrl(key, tmdbId, season, episode));
   },
 
-  getEmbedUrls(
+  async getEmbedUrls(
     id: string | number,
     season?: number | null,
     episode?: number | null,
-    options?: EmbedOptions
+    options?: EmbedOptions,
+    mediaType: MediaType = 'movie'
   ) {
-    return toSerializable(
-      options === undefined
-        ? sdk.getEmbedUrls(id, season, episode)
-        : sdk.getEmbedUrls(id, season, episode, options)
-    );
+    const tmdbId = await toTmdbId(id, mediaType);
+    const urls = options === undefined
+      ? sdk.getEmbedUrls(tmdbId, season, episode)
+      : sdk.getEmbedUrls(tmdbId, season, episode, options);
+    return toSerializable(urls);
   },
 
   async getStream(
@@ -111,17 +172,92 @@ export const vyla = {
     episode?: number | null,
     clientIP?: string | null
   ) {
-    return toSerializable(
-      await sdk.getStream(key, id, season, episode, clientIP)
+    return toSerializable(await sdk.getStream(key, id, season, episode, clientIP));
+  },
+
+  /** Resolve active provider scrapers concurrently, with bounded concurrency and per-source timeouts. */
+  async resolveAllStreams(
+    id: string | number,
+    season?: number | null,
+    episode?: number | null
+  ) {
+    activateEveryConfiguredProvider();
+    const sources = sdk.getSources(false);
+    const streams: any[] = [];
+    const failures: Array<{ sourceKey: string; sourceLabel: string; error: string }> = [];
+    let cursor = 0;
+
+    const worker = async () => {
+      while (cursor < sources.length) {
+        const source = sources[cursor++];
+        const configuredTimeout = Number(source.timeout) || 12000;
+        const timeout = Math.min(Math.max(configuredTimeout, 3000), 20000);
+
+        try {
+          const response = await withTimeout(
+            sdk.getStream(source.key, id, season, episode),
+            timeout
+          );
+          if (!response) continue;
+
+          const candidates = Array.isArray(response.allUrls) && response.allUrls.length
+            ? response.allUrls
+            : [response];
+
+          for (const candidate of candidates) {
+            if (typeof candidate?.url !== 'string' || !/^https?:\/\//i.test(candidate.url)) continue;
+            const url = candidate.url;
+            const direct = /\.(?:mp4|m4v|webm|mkv|mov|avi|m3u8|mpd|ts)(?:[?#]|$)/i.test(url);
+            streams.push(toSerializable({
+              ...candidate,
+              url,
+              title: candidate.label || `${source.label}${candidate.quality ? ` · ${candidate.quality}` : ''}`,
+              name: candidate.label || source.label,
+              sourceKey: source.key,
+              sourceLabel: source.label,
+              isIframe: !direct
+            }));
+          }
+        } catch (error: any) {
+          failures.push({
+            sourceKey: source.key,
+            sourceLabel: source.label,
+            error: error?.message || 'Provider failed'
+          });
+        }
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(8, sources.length) }, () => worker())
     );
+
+    const seen = new Set<string>();
+    const uniqueStreams = streams.filter((stream) => {
+      if (seen.has(stream.url)) return false;
+      seen.add(stream.url);
+      return true;
+    });
+
+    // Put browser-playable direct media before embed pages.
+    uniqueStreams.sort((a, b) => Number(a.isIframe) - Number(b.isIframe));
+
+    return {
+      streams: uniqueStreams,
+      failures,
+      providersQueried: sources.length,
+      providersWithStreams: new Set(uniqueStreams.map((item) => item.sourceKey)).size
+    };
   },
 
   async getSubtitles(
     id: string | number,
     season?: number | null,
-    episode?: number | null
+    episode?: number | null,
+    mediaType: MediaType = 'movie'
   ) {
-    return toSerializable(await sdk.getSubtitles(id, season, episode));
+    const tmdbId = await toTmdbId(id, mediaType);
+    return toSerializable(await sdk.getSubtitles(tmdbId, season, episode));
   },
 
   async getDownload(
@@ -129,10 +265,12 @@ export const vyla = {
     id: string | number,
     season?: number | null,
     episode?: number | null,
-    clientIP?: string | null
+    clientIP?: string | null,
+    mediaType: MediaType = 'movie'
   ) {
+    const tmdbId = await toTmdbId(id, mediaType);
     return toSerializable(
-      await sdk.getDownload(key, id, season, episode, clientIP)
+      await sdk.getDownload(key, tmdbId, season, episode, clientIP)
     );
   },
 
@@ -140,10 +278,12 @@ export const vyla = {
     id: string | number,
     season?: number | null,
     episode?: number | null,
-    options?: DownloadOptions
+    options?: DownloadOptions,
+    mediaType: MediaType = 'movie'
   ) {
+    const tmdbId = await toTmdbId(id, mediaType);
     return toSerializable(
-      await sdk.getDownloads(id, season, episode, options)
+      await sdk.getDownloads(tmdbId, season, episode, options)
     );
   },
 
@@ -152,7 +292,30 @@ export const vyla = {
   },
 
   async probeAllSources() {
-    return toSerializable(await sdk.probeAllSources());
+    activateEveryConfiguredProvider();
+    const sources = sdk.getSources(false);
+    const report: Record<string, any> = {};
+    let cursor = 0;
+
+    const worker = async () => {
+      while (cursor < sources.length) {
+        const source = sources[cursor++];
+        try {
+          report[source.key] = await sdk.probeSource(source.key);
+        } catch (error: any) {
+          report[source.key] = {
+            ok: false,
+            movie: false,
+            tv: false,
+            ms: null,
+            error: error?.message || 'Health probe failed.'
+          };
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(6, sources.length) }, () => worker()));
+    return toSerializable(report);
   }
 };
 
