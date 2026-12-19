@@ -12650,12 +12650,6 @@ var EMBEDS = [
     tv: "https://111movies.com/tv/{id}/{s}/{e}"
   },
   {
-    key: "primesrc",
-    label: "PrimeSrc",
-    movie: "https://primesrc.me/embed/movie?tmdb={id}",
-    tv: "https://primesrc.me/embed/tv?tmdb={id}&season={s}&episode={e}"
-  },
-  {
     key: "multiembed",
     label: "MultiEmbed",
     movie: "https://multiembed.mov/?video_id={id}&tmdb=1",
