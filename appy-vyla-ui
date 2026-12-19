@@ -1,0 +1,57 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const appPath = path.resolve('src/App.tsx');
+const panelPath = path.resolve('src/VylaPanel.tsx');
+
+if (!fs.existsSync(appPath)) {
+  throw new Error('src/App.tsx was not found. Run this script from the repository root.');
+}
+if (!fs.existsSync(panelPath)) {
+  throw new Error('src/VylaPanel.tsx was not found. Restore the VylaPanel component before running this patch.');
+}
+
+let app = fs.readFileSync(appPath, 'utf8');
+const importLine = "import { VideoPlayer } from './VideoPlayer';";
+const panelImport = "import VylaPanel from './VylaPanel';";
+const playerAnchor = '        {playerOpen && selectedStream && (\n          <div className="player-modal open">';
+const panelMount = `        {!tvMode && contentType !== 'anime' && (
+          <VylaPanel
+            mediaId={imdbId}
+            mediaType={contentType === 'series' ? 'series' : 'movie'}
+            season={Number(season) || 1}
+            episode={Number(episode) || 1}
+            onPlay={(stream) => {
+              setSelectedStream(stream);
+              setPlayerOpen(true);
+            }}
+          />
+        )}\n\n`;
+
+const hasImport = app.includes(panelImport);
+const hasMount = app.includes('<VylaPanel');
+
+if (!hasImport) {
+  if (!app.includes(importLine)) {
+    throw new Error('Could not find the expected VideoPlayer import in src/App.tsx; no files were changed.');
+  }
+  app = app.replace(importLine, `${importLine}\n${panelImport}`);
+}
+
+if (!hasMount) {
+  const occurrences = app.split(playerAnchor).length - 1;
+  if (occurrences !== 1) {
+    throw new Error(`Expected one player-modal insertion point, found ${occurrences}; no files were changed.`);
+  }
+  app = app.replace(playerAnchor, `${panelMount}${playerAnchor}`);
+}
+
+if (hasImport && hasMount) {
+  console.log('Vyla UI is already wired into src/App.tsx. No changes needed.');
+} else {
+  const backupPath = `${appPath}.before-vyla-ui`;
+  if (!fs.existsSync(backupPath)) fs.copyFileSync(appPath, backupPath);
+  fs.writeFileSync(appPath, app, 'utf8');
+  console.log('VylaPanel imported and mounted in src/App.tsx.');
+  console.log(`Original App.tsx backup: ${path.relative(process.cwd(), backupPath)}`);
+}
