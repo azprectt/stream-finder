@@ -1,0 +1,384 @@
+import fs from "node:fs";
+import path from "node:path";
+
+const read = (file) => fs.readFileSync(file, "utf8");
+const replaceOnce = (source, needle, replacement, label) => {
+  const first = source.indexOf(needle);
+  if (first < 0) throw new Error(`Could not find expected code in ${label}. No project files were changed.`);
+  if (source.indexOf(needle, first + needle.length) >= 0) {
+    throw new Error(`Found the expected code more than once in ${label}. No project files were changed.`);
+  }
+  return source.slice(0, first) + replacement + source.slice(first + needle.length);
+};
+const appPath = path.join("src", "App.tsx");
+const apiPath = path.join("api", "app.ts");
+if (!fs.existsSync(appPath) || !fs.existsSync(apiPath)) {
+  throw new Error("Run this script from the root of your Stream Finder repository.");
+}
+let app = read(appPath);
+let api = read(apiPath);
+
+if (app.includes("home-hero") || api.includes("/api/tmdb/popular")) {
+  throw new Error("The liquid-glass layout appears to be partly installed already. Restore your backups before running this script again.");
+}
+
+/* Add real TMDB-powered popular posters. */
+app = replaceOnce(
+  app,
+  "  const [tvSortMode, setTvSortMode] = useState<'az' | 'group'>('az');",
+  `  const [tvSortMode, setTvSortMode] = useState<'az' | 'group'>('az');
+  const [popularItems, setPopularItems] = useState<TMDBResult[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/tmdb/popular')
+      .then((response) => {
+        if (!response.ok) throw new Error(\`Popular titles request failed: \${response.status}\`);
+        return response.json();
+      })
+      .then((data) => {
+        if (active && Array.isArray(data.results)) {
+          setPopularItems(data.results.filter((item: TMDBResult) =>
+            (item.media_type === 'movie' || item.media_type === 'tv') && !!item.poster_path
+          ).slice(0, 8));
+        }
+      })
+      .catch((error) => console.warn('Could not load popular TMDB titles:', error));
+    return () => { active = false; };
+  }, []);`,
+  "src/App.tsx popular state"
+);
+
+/* Read channel logos from the M3U metadata when a playlist provides them. */
+app = replaceOnce(
+  app,
+  `        const idMatch = line.match(/tvg-id="([^"]+)"/);
+        const groupMatch = line.match(/group-title="([^"]+)"/);`,
+  `        const idMatch = line.match(/tvg-id="([^"]+)"/);
+        const logoMatch = line.match(/tvg-logo="([^"]+)"/);
+        const groupMatch = line.match(/group-title="([^"]+)"/);`,
+  "src/App.tsx M3U metadata"
+);
+app = replaceOnce(
+  app,
+  `            tvgId: idMatch?.[1],
+            group: groupMatch?.[1] || 'Other',`,
+  `            tvgId: idMatch?.[1],
+            image: logoMatch?.[1],
+            group: groupMatch?.[1] || 'Other',`,
+  "src/App.tsx channel object"
+);
+
+/* Replace the movie-clapper logo text and insert a Movies navigation tab. */
+app = replaceOnce(
+  app,
+  `<span className="icon">🎬</span>`,
+  `<span className="icon">▶</span>`,
+  "src/App.tsx logo"
+);
+app = replaceOnce(
+  app,
+  `        <button
+          onClick={() => {
+            const newCount = sportsClickCount + 1;`,
+  `        <nav className="top-nav" aria-label="Main navigation">
+          <button type="button" aria-current={!tvMode ? 'page' : undefined} onClick={() => { setTvMode(false); setShowLiveTV(false); }}>
+            Movies
+          </button>
+        </nav>
+        <button
+          onClick={() => {
+            const newCount = sportsClickCount + 1;`,
+  "src/App.tsx top navigation"
+);
+app = replaceOnce(
+  app,
+  `        >
+          📺
+        </button>
+      </header>
+
+      <main>`,
+  `        >
+          <span className="tv-button-icon">▣</span><span>TV</span>
+        </button>
+      </header>
+
+      <main className={tvMode ? 'live-tv-main' : 'home-main'}>`,
+  "src/App.tsx TV button and main wrapper"
+);
+
+/* Build the full cinematic home view and place the existing ID form inside an advanced disclosure. */
+const hero = `
+        {!tvMode && (
+          <>
+            <section className="home-hero">
+              <img className="hero-art" src="/portal-hero.webp" alt="" aria-hidden="true" />
+              <div className="hero-copy">
+                <div className="hero-eyebrow"><span /> STREAM FINDER</div>
+                <h2>Find Your<br /><span>Next Watch</span></h2>
+                <p>Search for any movie or TV show and start streaming instantly.</p>
+                <div className="hero-search-wrap">
+                  <form className="hero-search" onSubmit={handleTmdbSearch}>
+                    <span className="search-glyph" aria-hidden="true">⌕</span>
+                    <input
+                      type="text"
+                      placeholder="Search for a movie or TV show..."
+                      value={tmdbQuery}
+                      onChange={(event) => setTmdbQuery(event.target.value)}
+                      aria-label="Search movies and TV shows"
+                    />
+                    <button type="submit" disabled={tmdbLoading} aria-label="Search TMDB">
+                      {tmdbLoading ? '…' : '➜'}
+                    </button>
+                  </form>
+                  {tmdbResults.length > 0 && (
+                    <div className="tmdb-results">
+                      {tmdbResults.slice(0, 6).filter((item) => item.media_type !== 'person').map((item, index) => (
+                        <button className="tmdb-result" type="button" key={item.id || index} onClick={() => selectTmdbResult(item)}>
+                          {item.poster_path && <img src={\`https://image.tmdb.org/t/p/w92\${item.poster_path}\`} alt="" />}
+                          <span className="tmdb-result-copy">
+                            <strong>{item.title || item.name}</strong>
+                            <small>{item.media_type === 'tv' ? 'TV series' : 'Movie'}{item.release_date ? \` · \${item.release_date.slice(0, 4)}\` : ''}</small>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="hero-footnote"><span>✦</span> DISCOVER SOMETHING WORTH WATCHING</div>
+              </div>
+            </section>
+
+            <section className="popular-section">
+              <div className="section-heading">
+                <div>
+                  <p className="section-kicker">Trending on Stream Finder</p>
+                  <h2>Popular Movies &amp; Series</h2>
+                </div>
+                <span className="section-meta">Updated from TMDB</span>
+              </div>
+              <div className="poster-row">
+                {popularItems.map((item) => (
+                  <button className="poster-card" type="button" key={\`\${item.media_type}-\${item.id}\`} onClick={() => selectTmdbResult(item)}>
+                    <img
+                      className="poster-image"
+                      src={\`https://image.tmdb.org/t/p/w500\${item.poster_path}\`}
+                      alt={item.title || item.name || 'Movie poster'}
+                      loading="lazy"
+                    />
+                    <span className="poster-shade">
+                      <span className="poster-title">{item.title || item.name}</span>
+                      <span className="poster-kind">{item.media_type === 'tv' ? 'TV Series' : 'Movie'}{item.release_date ? \` · \${item.release_date.slice(0, 4)}\` : item.first_air_date ? \` · \${item.first_air_date.slice(0, 4)}\` : ''}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {popularItems.length === 0 && <p className="section-meta">Loading popular titles…</p>}
+            </section>
+          </>
+        )}
+`;
+app = replaceOnce(app, `      <main className={tvMode ? 'live-tv-main' : 'home-main'}>`, `      <main className={tvMode ? 'live-tv-main' : 'home-main'}>${hero}`, "src/App.tsx home hero");
+
+/* Keep the old IMDb/AniList lookup fully available without making it the homepage hero. */
+app = replaceOnce(
+  app,
+  `        <form ref={formRef} className={\`search-box \${contentType === 'series' || contentType === 'anime' ? 'is-series' : ''}\`} onSubmit={handleSubmit}>`,
+  `        <details className="manual-search">
+          <summary>Have an IMDb or anime ID? Open manual search</summary>
+          <form ref={formRef} className={\`search-box \${contentType === 'series' || contentType === 'anime' ? 'is-series' : ''}\`} onSubmit={handleSubmit}>`,
+  "src/App.tsx manual form opening"
+);
+app = replaceOnce(
+  app,
+  `        </form>
+        )}
+        <div className="hint" />`,
+  `          </form>
+        </details>
+        )}
+        <div className="hint" />`,
+  "src/App.tsx manual form closing"
+);
+
+/* Avoid showing the old empty-state banner below the new home page. */
+app = replaceOnce(
+  app,
+  `        {!loading && streams.length === 0 && !message && (
+          <div className="status">
+            Enter an IMDb ID and search to find streams
+          </div>
+        )}
+
+`,
+  ``,
+  "src/App.tsx old empty state"
+);
+
+/* Rebuild the player overlay into the reference's video + source-list split panel. */
+const oldPlayer = `            <div className="player-container">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h2 style={{ margin: 0, fontSize: '1.2rem' }}>
+                {selectedStream.title || selectedStream.name}
+              </h2>
+              <button
+                onClick={closePlayer}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: 'var(--text)',
+                  fontSize: '1.5rem',
+                  cursor: 'pointer',
+                  padding: 0,
+                  width: '32px',
+                  height: '32px'
+                }}
+              >
+                ×
+              </button>
+            </div>
+            <VideoPlayer
+              url={selectedStream.url || selectedStream.externalUrl}
+              title={selectedStream.title || selectedStream.name}
+              isLive={liveChannels.some(ch => ch.url === selectedStream.url)}
+              isIframe={selectedStream.isIframe}
+            />
+            </div>`;
+const newPlayer = `            <div className="player-container">
+              <div className="player-topbar">
+                <h2>{selectedStream.title || selectedStream.name}</h2>
+                <button type="button" onClick={closePlayer} aria-label="Close player">×</button>
+              </div>
+              <div className="player-layout">
+                <div className="player-main">
+                  <VideoPlayer
+                    url={selectedStream.url || selectedStream.externalUrl}
+                    title={selectedStream.title || selectedStream.name}
+                    isLive={liveChannels.some(ch => ch.url === selectedStream.url)}
+                    isIframe={selectedStream.isIframe}
+                  />
+                </div>
+                {streams.length > 0 && (
+                  <aside className="source-rail">
+                    <h3>Stream Sources</h3>
+                    {streams.map((stream, index) => (
+                      <button
+                        type="button"
+                        className={stream === selectedStream ? 'source-option active' : 'source-option'}
+                        key={\`\${stream.name || stream.title || 'source'}-\${index}\`}
+                        onClick={() => setSelectedStream(stream)}
+                        title={stream.title || stream.name}
+                      >
+                        <span className="source-dot" />
+                        <span className="source-name">{stream.title || stream.name || \`Source \${index + 1}\`}</span>
+                        <span className="source-quality">{stream.quality || 'HD'}</span>
+                      </button>
+                    ))}
+                  </aside>
+                )}
+              </div>
+            </div>`;
+app = replaceOnce(app, oldPlayer, newPlayer, "src/App.tsx player overlay");
+
+/* Add a subtitle to the channel view and give its heading a stable class. */
+app = replaceOnce(
+  app,
+  `<div style={{ marginTop: '48px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h2 style={{ marginBottom: 0, fontSize: '1.2rem', fontWeight: 700 }}>📺 Channels</h2>`,
+  `<div className="tv-heading" style={{ marginTop: '48px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h2 style={{ marginBottom: 0, fontSize: '1.2rem', fontWeight: 700 }}>Live TV</h2>
+                <p className="tv-subtitle">Watch live TV channels from around the world.</p>
+              </div>`,
+  "src/App.tsx live TV heading"
+);
+
+/* Render station branding from tvg-logo; keep a designed fallback when no logo exists. */
+app = replaceOnce(
+  app,
+  `                  <span style={{ fontSize: '1.5rem' }}>📡</span>
+                  <span style={{ wordBreak: 'break-word', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', maxHeight: '2.5em' }}>`,
+  `                  {channel.image
+                    ? <img className="channel-logo" src={channel.image} alt="" loading="lazy" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
+                    : <span className="channel-fallback">▣</span>}
+                  <span style={{ wordBreak: 'break-word', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', maxHeight: '2.5em' }}>`,
+  "src/App.tsx channel logo rendering"
+);
+
+/* Remove the old fixed TMDB footer; TMDB search now lives in the hero. */
+const footerStart = `      {!tvMode && (
+        <footer>
+          <form onSubmit={handleTmdbSearch}>`;
+const footerEnd = `        </footer>
+      )}
+    </>
+  );`;
+const startIndex = app.indexOf(footerStart);
+const endIndex = app.indexOf(footerEnd, startIndex);
+if (startIndex < 0 || endIndex < 0) throw new Error("Could not find the old TMDB footer. No project files were changed.");
+app = app.slice(0, startIndex) + `    </>
+  );` + app.slice(endIndex + footerEnd.length);
+
+/* Server-side TMDB trending feed. The API key stays on the server. */
+const popularRoute = `  // Popular and trending movies / TV for the Stream Finder homepage
+  app.get('/api/tmdb/popular', async (c) => {
+    try {
+      const TMDB_KEY = process.env.TMDB_API_KEY;
+      if (!TMDB_KEY) return c.json({ results: [] });
+
+      const [movieResponse, tvResponse] = await Promise.all([
+        fetch(\`https://api.themoviedb.org/3/movie/popular?api_key=\${TMDB_KEY}&language=en-US&page=1\`),
+        fetch(\`https://api.themoviedb.org/3/tv/popular?api_key=\${TMDB_KEY}&language=en-US&page=1\`)
+      ]);
+
+      if (!movieResponse.ok || !tvResponse.ok) {
+        throw new Error('TMDB popular titles request failed');
+      }
+
+      const [movies, series] = await Promise.all([
+        movieResponse.json(),
+        tvResponse.json()
+      ]);
+
+      const results = [
+        ...(movies.results || []).map((item: any) => ({ ...item, media_type: 'movie' })),
+        ...(series.results || []).map((item: any) => ({ ...item, media_type: 'tv' }))
+      ]
+        .filter((item: any) => !!item.poster_path)
+        .sort((a: any, b: any) => (b.popularity || 0) - (a.popularity || 0))
+        .slice(0, 8);
+
+      c.header('Cache-Control', 'public, max-age=900, s-maxage=900');
+      return c.json({ results });
+    } catch (err) {
+      console.error('TMDB popular titles error:', err);
+      return c.json({ results: [] }, 502);
+    }
+  });
+
+`;
+api = replaceOnce(
+  api,
+  `  // Get TMDB details with external IDs (IMDb)
+  app.get('/api/tmdb/details/:id/:type', async (c) => {`,
+  popularRoute + `  // Get TMDB details with external IDs (IMDb)
+  app.get('/api/tmdb/details/:id/:type', async (c) => {`,
+  "api/app.ts popular route insertion"
+);
+
+/* Only write after every expected source fragment has been found. */
+for (const file of [appPath, apiPath]) {
+  fs.copyFileSync(file, `${file}.before-liquid-glass.bak`);
+}
+fs.writeFileSync(appPath, app, "utf8");
+fs.writeFileSync(apiPath, api, "utf8");
+fs.copyFileSync("liquid-glass-index.css", path.join("src", "index.css"));
+fs.mkdirSync("public", { recursive: true });
+fs.copyFileSync("portal-hero.webp", path.join("public", "portal-hero.webp"));
+
+console.log("Liquid-glass dashboard installed.");
+console.log("Updated: src/App.tsx, api/app.ts, src/index.css");
+console.log("Added: public/portal-hero.webp");
+console.log("Backups: src/App.tsx.before-liquid-glass.bak and api/app.ts.before-liquid-glass.bak");
+console.log("Next: run your normal project build and review the local preview before deploying.");
