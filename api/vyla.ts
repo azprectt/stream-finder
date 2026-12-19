@@ -1,9 +1,8 @@
-
 import VylaSDK from '@vyla-entertainment/sdk';
-
 import {
   VYLA_FEATURES,
   isVylaFeatureEnabled,
+  isVylaFeatureHardDenied,
   disabledFeatureResponse,
   type VylaFeature
 } from './vyla-config';
@@ -17,39 +16,29 @@ type EmbedOptions = boolean | { ads?: boolean | null } | undefined;
 function toSerializable<T>(value: T): T {
   return JSON.parse(JSON.stringify(value, (_key, item) => {
     if (item instanceof RegExp) {
-      return {
-        __type: 'RegExp',
-        source: item.source,
-        flags: item.flags
-      };
+      return { __type: 'RegExp', source: item.source, flags: item.flags };
     }
-
     return item;
   }));
 }
 
+function getSourceCatalog(dedicated?: boolean | null) {
+  if (dedicated === true) return sdk.getSources(false, true);
+  if (dedicated === false) return sdk.getSources(false, false);
+  return sdk.getSources(false);
+}
+
 function requireEnabled(feature: VylaFeature) {
   if (!isVylaFeatureEnabled(feature)) {
-    throw Object.assign(
-      new Error(disabledFeatureResponse(feature).error),
-      {
-        statusCode: 403,
-        feature
-      }
-    );
+    throw Object.assign(new Error(disabledFeatureResponse(feature).error), {
+      statusCode: 403,
+      feature
+    });
   }
 }
 
-function getSourceCatalog(dedicated?: boolean | null) {
-  if (dedicated === true) {
-    return sdk.getSources(false, true);
-  }
-
-  if (dedicated === false) {
-    return sdk.getSources(false, false);
-  }
-
-  return sdk.getSources(false);
+function deny(feature: VylaFeature) {
+  return disabledFeatureResponse(feature);
 }
 
 export const vyla = {
@@ -57,7 +46,6 @@ export const vyla = {
     const sources = isVylaFeatureEnabled('sourceCatalog')
       ? getSourceCatalog()
       : [];
-
     const embeds = isVylaFeatureEnabled('embedTemplateCatalog')
       ? sdk.getEmbeds()
       : [];
@@ -66,26 +54,14 @@ export const vyla = {
       installed: true,
       features: VYLA_FEATURES,
       sourceCount: sources.length,
-
       dedicatedCount: isVylaFeatureEnabled('sourceCatalog')
         ? getSourceCatalog(true).length
         : 0,
-
       aggregatorCount: isVylaFeatureEnabled('sourceCatalog')
         ? getSourceCatalog(false).length
         : 0,
-
       embedTemplateCount: embeds.length,
-
-      restrictedOperationsAvailable: [
-        'embedUrlGeneration',
-        'providerScraping',
-        'streamResolution',
-        'subtitleRetrieval',
-        'thirdPartyDownloads'
-      ].some(feature =>
-        isVylaFeatureEnabled(feature as VylaFeature)
-      )
+      restrictedOperationsAvailable: false
     };
   },
 
@@ -94,106 +70,72 @@ export const vyla = {
     return toSerializable(getSourceCatalog(dedicated));
   },
 
-  getDownloadSources() {
-    requireEnabled('downloadCatalog');
-    return toSerializable(sdk.getDownloadSources());
-  },
-
   getEmbeds(options?: EmbedOptions) {
     requireEnabled('embedTemplateCatalog');
-
     return toSerializable(
-      options === undefined
-        ? sdk.getEmbeds()
-        : sdk.getEmbeds(options)
+      options === undefined ? sdk.getEmbeds() : sdk.getEmbeds(options)
     );
+  },
+
+  // These operations intentionally do not call the corresponding SDK methods.
+  // They are hard-denied by server policy, not merely hidden in the UI.
+  getDownloadSources() {
+    return deny('downloadCatalog');
   },
 
   getEmbedUrl(
-    key: string,
-    id: string | number,
-    season?: number | null,
-    episode?: number | null
+    _key: string,
+    _id: string | number,
+    _season?: number | null,
+    _episode?: number | null
   ) {
-    requireEnabled('embedUrlGeneration');
-
-    return toSerializable(
-      sdk.getEmbedUrl(key, id, season, episode)
-    );
+    return deny('embedUrlGeneration');
   },
 
   getEmbedUrls(
-    id: string | number,
-    season?: number | null,
-    episode?: number | null,
-    options?: EmbedOptions
+    _id: string | number,
+    _season?: number | null,
+    _episode?: number | null,
+    _options?: EmbedOptions
   ) {
-    requireEnabled('embedUrlGeneration');
-
-    return toSerializable(
-      options === undefined
-        ? sdk.getEmbedUrls(id, season, episode)
-        : sdk.getEmbedUrls(id, season, episode, options)
-    );
+    return deny('embedUrlGeneration');
   },
 
-  async getStream(key: string, id: string | number) {
-    requireEnabled('streamResolution');
-
-    return toSerializable(
-      await sdk.getStream(key, id)
-    );
+  async getStream(_key: string, _id: string | number) {
+    return deny('streamResolution');
   },
 
   async getSubtitles(
-    id: string | number,
-    season?: number | null,
-    episode?: number | null
+    _id: string | number,
+    _season?: number | null,
+    _episode?: number | null
   ) {
-    requireEnabled('subtitleRetrieval');
-
-    return toSerializable(
-      await sdk.getSubtitles(id, season, episode)
-    );
+    return deny('subtitleRetrieval');
   },
 
-  async getDownload(key: string, id: string | number) {
-    requireEnabled('thirdPartyDownloads');
-
-    return toSerializable(
-      await sdk.getDownload(key, id)
-    );
+  async getDownload(_key: string, _id: string | number) {
+    return deny('thirdPartyDownloads');
   },
 
   async getDownloads(
-    id: string | number,
-    season?: number | null,
-    episode?: number | null,
-    options?: EmbedOptions
+    _id: string | number,
+    _season?: number | null,
+    _episode?: number | null,
+    _options?: EmbedOptions
   ) {
-    requireEnabled('thirdPartyDownloads');
-
-    return toSerializable(
-      options === undefined
-        ? await sdk.getDownloads(id, season, episode)
-        : await sdk.getDownloads(id, season, episode, options)
-    );
+    return deny('thirdPartyDownloads');
   },
 
-  async probeSource(key: string) {
-    requireEnabled('providerScraping');
-
-    return toSerializable(
-      await sdk.probeSource(key)
-    );
+  async probeSource(_key: string) {
+    return deny('providerScraping');
   },
 
   async probeAllSources() {
-    requireEnabled('providerScraping');
+    return deny('providerScraping');
+  },
 
-    return toSerializable(
-      await sdk.probeAllSources()
-    );
+  isHardDenied(feature: VylaFeature) {
+    return isVylaFeatureHardDenied(feature);
   }
 };
 
