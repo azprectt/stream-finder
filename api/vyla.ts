@@ -46,9 +46,9 @@ function normalizePenguManifest(value?: string): string | undefined {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return undefined;
     url.search = '';
     url.hash = '';
-    url.pathname = url.pathname.replace(/\\/+$/, '');
+    url.pathname = url.pathname.replace(/\/+$/, '');
     if (!url.pathname.toLowerCase().endsWith('/manifest.json')) {
-      url.pathname = `${url.pathname}/manifest.json`.replace(/^\\/\\//, '/');
+      url.pathname = `${url.pathname}/manifest.json`;
     }
     return url.toString();
   } catch {
