@@ -21,8 +21,8 @@ export function createApp() {
       .replace(/\/+$/, '');
   };
   // Accept either the complete manifest.json URL or its addon base URL.
-  // PENGU_MANIFEST is also used by the Vyla SDK, so it is a safe fallback.
-  const penguBase = () => manifestBase(process.env.MANIFEST_URL_1 || process.env.PENGU_MANIFEST);
+  // This manifest-backed stream lookup is kept separate from Vyla SDK configuration.
+  const penguBase = () => manifestBase(process.env.MANIFEST_URL_1);
   const cncverseBase = () => manifestBase(process.env.MANIFEST_URL_2);
   // Current TV programme guide
   let epgCache: {
