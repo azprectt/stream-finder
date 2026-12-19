@@ -1,7 +1,6 @@
 import VylaSDK from '@vyla-entertainment/sdk';
 import type { DownloadResult, SourceConfig } from '@vyla-entertainment/sdk';
 
-import { VYLA_FEATURES } from './vyla-config';
 
 type EmbedOptions = boolean | { ads?: boolean | null } | undefined;
 type DownloadOptions = { source?: string; clientIP?: string | null } | undefined;
@@ -26,16 +25,14 @@ interface VylaDownload extends DownloadResult {
 
 interface VylaSDKRuntime extends VylaSDK {
   getSources(excludeDisabled?: boolean, dedicated?: boolean | null): VylaSource[];
+  getDownloadSources(excludeDisabled?: boolean): Array<{ key: string; label: string; disabled?: boolean }>;
   getEmbeds(options?: EmbedOptions): VylaEmbed[];
   getDownloadSources(excludeDisabled?: boolean): Array<{ key: string; label: string; disabled?: boolean }>;
   getEmbedUrls(id: string | number, season?: number | null, episode?: number | null, options?: EmbedOptions): Array<{ key: string; label: string; ads?: boolean; url: string }>;
   getDownload(key: string, id: string | number, season?: number | null, episode?: number | null, clientIP?: string | null): Promise<VylaDownload[]>;
-  getEmbedUrl(
-    key: string,
-    id: string | number,
-    season?: number | null,
-    episode?: number | null
-  ): string | null;
+  getEmbedUrl(key: string, id: string | number, season?: number | null, episode?: number | null): string | null;
+  getEmbedUrls(id: string | number, season?: number | null, episode?: number | null, options?: EmbedOptions): Array<{ key: string; label: string; ads?: boolean; url: string }>;
+  getDownload(key: string, id: string | number, season?: number | null, episode?: number | null, clientIP?: string | null): Promise<VylaDownload | VylaDownload[] | null>;
   getDownloads(
     id: string | number,
     season?: number | null,
@@ -135,7 +132,11 @@ export const vyla = {
 
     return {
       installed: true,
-      features: VYLA_FEATURES,
+      features: {
+        sourceCatalog: true, downloadCatalog: true, embedTemplates: true,
+        embedUrlGeneration: true, providerScraping: true, streamResolution: true,
+        subtitleRetrieval: true, downloads: true, sourceHealth: true
+      },
       sourceCount: sources.length,
       dedicatedCount: sdk.getSources(true, true).length,
       aggregatorCount: sdk.getSources(true, false).length,
