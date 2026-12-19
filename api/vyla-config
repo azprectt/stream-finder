@@ -1,4 +1,3 @@
-
 export const VYLA_FEATURES = {
   sourceCatalog: { disabled: false },
   downloadCatalog: { disabled: false },
@@ -8,15 +7,13 @@ export const VYLA_FEATURES = {
   streamResolution: { disabled: false },
   subtitleRetrieval: { disabled: false },
   thirdPartyDownloads: { disabled: false }
-} as const;
+};
 
-export type VylaFeature = keyof typeof VYLA_FEATURES;
-
-export function isVylaFeatureEnabled(feature: VylaFeature): boolean {
-  return VYLA_FEATURES[feature].disabled === false;
+export function isVylaFeatureEnabled(feature) {
+  return VYLA_FEATURES[feature]?.disabled === false;
 }
 
-export function disabledFeatureResponse(feature: VylaFeature) {
+export function disabledFeatureResponse(feature) {
   return {
     disabled: false,
     feature,
