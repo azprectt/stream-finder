@@ -971,6 +971,10 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline:2px so
 
 /* Full-bleed cinematic artwork contained inside the hero box. */
 .hero-visual {
+  background-image: url('../portal-hero.webp') !important;
+  background-size: cover !important;
+  background-position: center 34% !important;
+  background-repeat: no-repeat !important;
   inset: 0 !important;
   right: 0 !important;
   bottom: 0 !important;
@@ -991,15 +995,6 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline:2px so
   background:
     linear-gradient(90deg, rgba(3,10,20,.72) 0%, rgba(3,10,20,.43) 43%, rgba(3,10,20,.16) 100%),
     linear-gradient(0deg, rgba(3,10,20,.56) 0%, transparent 55%, rgba(3,10,20,.14) 100%);
-}
-.hero-portal-image {
-  display: block !important;
-  width: 100% !important;
-  height: 100% !important;
-  object-fit: cover !important;
-  object-position: center 34% !important;
-  opacity: .96 !important;
-  filter: saturate(.94) contrast(1.04) brightness(.88) !important;
 }
 .home-hero::before {
   background: linear-gradient(90deg, rgba(8,8,23,.05) 0%, rgba(8,8,23,.10) 48%, rgba(8,8,23,.05) 100%) !important;
