@@ -203,7 +203,8 @@ main {
   min-height: 360px;
   display: flex;
   align-items: center;
-  overflow: hidden;
+  overflow: visible;
+  z-index: 5;
   border: 1px solid rgba(180,211,242,.22);
   border-radius: 25px;
   background:
@@ -321,7 +322,7 @@ main {
   font-size: .91rem;
   line-height: 1.55;
 }
-.hero-search-wrap { position: relative; width: min(490px, 100%); }
+.hero-search-wrap { position: relative; z-index: 8; width: min(490px, 100%); }
 .hero-search {
   display: flex;
   align-items: center;
@@ -381,7 +382,8 @@ main {
 .tmdb-results {
   position: absolute;
   z-index: 50;
-  top: calc(100% + 10px);
+  top: auto;
+  bottom: calc(100% + 10px);
   left: 0;
   width: 100%;
   max-height: 340px;
@@ -440,7 +442,30 @@ main {
 .hero-footnote span { color: #7dc0ff; }
 
 /* Popular posters */
-.popular-section { margin: 27px 0 32px; }
+.popular-section { position: relative; z-index: 1; margin: 27px 0 32px; }
+.popular-section .section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 2px 13px;
+}
+.popular-section .section-heading h2 {
+  margin: 0;
+  color: #f2f7ff;
+  font-size: 1.05rem;
+  font-weight: 720;
+}
+.popular-section .section-meta {
+  color: #9fb4ca;
+  font-size: .7rem;
+}
+.popular-loading {
+  margin: 0;
+  padding: 16px 2px;
+  color: #a9bbcf;
+  font-size: .82rem;
+}
 .section-heading {
   display: flex;
   align-items: end;
