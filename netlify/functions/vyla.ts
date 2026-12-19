@@ -6,17 +6,9 @@ const app = new Hono();
 app.get('/status', (c) => c.json(vyla.status()));
 
 app.get('/sources', (c) => {
-  const dedicatedParam = c.req.query('dedicated');
-  const dedicated = dedicatedParam === 'true'
-    ? true
-    : dedicatedParam === 'false'
-      ? false
-      : null;
-
-  return c.json({
-    sources: vyla.getSources(dedicated),
-    success: true
-  });
+  const value = c.req.query('dedicated');
+  const dedicated = value === 'true' ? true : value === 'false' ? false : null;
+  return c.json({ sources: vyla.getSources(dedicated), success: true });
 });
 
 app.get('/download-sources', (c) => c.json({
@@ -25,49 +17,35 @@ app.get('/download-sources', (c) => c.json({
 }));
 
 app.get('/embeds', (c) => {
-  const adsParam = c.req.query('ads');
-  const options = adsParam === undefined
-    ? undefined
-    : { ads: adsParam === 'true' };
-
-  return c.json({
-    embeds: vyla.getEmbeds(options),
-    success: true
-  });
+  const value = c.req.query('ads');
+  const options = value === undefined ? undefined : { ads: value === 'true' };
+  return c.json({ embeds: vyla.getEmbeds(options), success: true });
 });
 
 app.get('/embed-urls/:id', (c) => {
   const id = c.req.param('id');
-  const seasonValue = c.req.query('season');
-  const episodeValue = c.req.query('episode');
-  const season = seasonValue ? Number(seasonValue) : null;
-  const episode = episodeValue ? Number(episodeValue) : null;
-
-  if (!id || (seasonValue && (!Number.isInteger(season) || season! < 1)) ||
-      (episodeValue && (!Number.isInteger(episode) || episode! < 1))) {
+  const s = c.req.query('season');
+  const e = c.req.query('episode');
+  const season = s ? Number(s) : null;
+  const episode = e ? Number(e) : null;
+  if (!id || (s && (!Number.isInteger(season) || season! < 1)) ||
+      (e && (!Number.isInteger(episode) || episode! < 1))) {
     return c.json({ error: 'Invalid media or episode ID.' }, 400);
   }
-
-  return c.json({
-    embeds: vyla.getEmbedUrls(id, season, episode),
-    success: true
-  });
+  const result = vyla.getEmbedUrls(id, season, episode);
+  if (result && typeof result === 'object' && 'disabled' in result) return c.json(result, 403);
+  return c.json({ embeds: result, success: true });
 });
 
 app.get('/embed-url/:key/:id', (c) => {
-  try {
-    const url = vyla.getEmbedUrl(
-      c.req.param('key'),
-      c.req.param('id'),
-      c.req.query('season') ? Number(c.req.query('season')) : null,
-      c.req.query('episode') ? Number(c.req.query('episode')) : null
-    );
-
-    if (!url) return c.json({ error: 'No matching embed template.' }, 404);
-    return c.json({ url, success: true });
-  } catch {
-    return c.json({ error: 'Unknown embed key.' }, 404);
-  }
+  const result = vyla.getEmbedUrl(
+    c.req.param('key'), c.req.param('id'),
+    c.req.query('season') ? Number(c.req.query('season')) : null,
+    c.req.query('episode') ? Number(c.req.query('episode')) : null
+  );
+  if (result && typeof result === 'object' && 'disabled' in result) return c.json(result, 403);
+  if (!result) return c.json({ error: 'No matching embed template.' }, 404);
+  return c.json({ url: result, success: true });
 });
 
 app.get('/subtitles/:id', async (c) => {
@@ -76,20 +54,18 @@ app.get('/subtitles/:id', async (c) => {
     c.req.query('season') ? Number(c.req.query('season')) : null,
     c.req.query('episode') ? Number(c.req.query('episode')) : null
   );
-  return c.json(result);
+  return c.json(result, 403);
 });
 
 app.get('/stream/:key/:id', async (c) => {
-  const result = await vyla.getStream(c.req.param('key'), c.req.param('id'));
-  return c.json(result, 403);
+  return c.json(await vyla.getStream(c.req.param('key'), c.req.param('id')), 403);
 });
 
 app.get('/download/:key/:id', async (c) => {
-  const result = await vyla.getDownload(c.req.param('key'), c.req.param('id'));
-  return c.json(result, 403);
+  return c.json(await vyla.getDownload(c.req.param('key'), c.req.param('id')), 403);
 });
 
-app.get('/health', async (c) => c.json(await vyla.probeAllSources()));
+app.get('/health', async (c) => c.json(await vyla.probeAllSources(), 403));
 
 export const handler = async (event: any) => {
   try {
@@ -101,7 +77,6 @@ export const handler = async (event: any) => {
       method: event.httpMethod || 'GET',
       headers: new Headers(event.headers || {})
     });
-
     const response = await app.fetch(request);
     return {
       statusCode: response.status,
