@@ -23,7 +23,7 @@ export const CUSTOM_DOWNLOAD_ADDONS: Array<{
   {
     key: 'my-media-library',
     label: 'My Media Library',
-    disabled: false,
+    disabled: true,
     description: 'Placeholder for a personal or authorized media library.'
   }
 ];
@@ -123,7 +123,7 @@ export const vyla = {
    */
   async getStream(_key: string, _id: string | number) {
     return {
-      disabled: false,
+      disabled: true,
       error: 'Provider execution is currently guarded.',
       result: null
     };
@@ -135,7 +135,7 @@ export const vyla = {
     _episode?: number | null
   ) {
     return {
-      disabled: false,
+      disabled: true,
       tracks: [],
       message: 'Remote subtitle lookup is currently guarded.'
     };
@@ -143,7 +143,7 @@ export const vyla = {
 
   async getDownload(_key: string, _id: string | number) {
     return {
-      disabled: false,
+      disabled: true,
       downloads: [],
       message: 'Provider downloads are currently guarded.'
     };
@@ -151,7 +151,7 @@ export const vyla = {
 
   async getDownloads(_id: string | number) {
     return {
-      disabled: false,
+      disabled: true,
       downloads: [],
       message: 'Provider downloads are currently guarded.'
     };
@@ -162,7 +162,7 @@ export const vyla = {
     return {
       key,
       ok: false,
-      disabled: false,
+      disabled: true,
       movie: false,
       tv: false,
       ms: null,
@@ -178,7 +178,7 @@ export const vyla = {
         source.key,
         {
           ok: false,
-          disabled: false,
+          disabled: true,
           movie: false,
           tv: false,
           ms: null
