@@ -7,6 +7,17 @@
   node_bundler = "esbuild"
   external_node_modules = ["@vyla-entertainment/sdk"]
 
+# Send Vyla API requests to its dedicated function before the general API rule.
+[[redirects]]
+  from = "/api/vyla"
+  to = "/.netlify/functions/vyla/status"
+  status = 200
+
+[[redirects]]
+  from = "/api/vyla/*"
+  to = "/.netlify/functions/vyla/:splat"
+  status = 200
+
 [[redirects]]
   from = "/api/*"
   to = "/.netlify/functions/api/:splat"
