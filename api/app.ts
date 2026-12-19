@@ -13,28 +13,17 @@ interface StreamResponse {
 export function createApp() {
   const app = new Hono();
 
-  const penguBase = () => {
-    const manifestUrl = process.env.MANIFEST_URL_1?.trim();
-
-    if (!manifestUrl) {
-      throw new Error('MANIFEST_URL_1 is not configured');
-    }
-
+  const manifestBase = (value?: string) => {
+    const manifestUrl = value?.trim();
+    if (!manifestUrl) return null;
     return manifestUrl
       .replace(/\/manifest\.json(?:\?.*)?$/i, '')
       .replace(/\/+$/, '');
   };
-  const cncverseBase = () => {
-    const manifestUrl = process.env.MANIFEST_URL_2?.trim();
-
-    if (!manifestUrl) {
-      throw new Error('MANIFEST_URL_2 is not configured');
-    }
-
-    return manifestUrl
-      .replace(/\/manifest\.json(?:\?.*)?$/i, '')
-      .replace(/\/+$/, '');
-  };
+  // Accept either the complete manifest.json URL or its addon base URL.
+  // PENGU_MANIFEST is also used by the Vyla SDK, so it is a safe fallback.
+  const penguBase = () => manifestBase(process.env.MANIFEST_URL_1 || process.env.PENGU_MANIFEST);
+  const cncverseBase = () => manifestBase(process.env.MANIFEST_URL_2);
   // Current TV programme guide
   let epgCache: {
     data: Record<string, { title: string; start: number; stop: number }>;
