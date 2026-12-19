@@ -255,6 +255,7 @@ export default function App() {
   const [epgPrograms, setEpgPrograms] = useState<Record<string, EpgProgram>>({});
   const [tvSortMode, setTvSortMode] = useState<'az' | 'group'>('az');
   const [popularItems, setPopularItems] = useState<TMDBResult[]>([]);
+  const [popularLoading, setPopularLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
@@ -270,7 +271,10 @@ export default function App() {
           ).slice(0, 8));
         }
       })
-      .catch((error) => console.warn('Could not load popular TMDB titles:', error));
+      .catch((error) => console.warn('Could not load popular TMDB titles:', error))
+      .finally(() => {
+        if (active) setPopularLoading(false);
+      });
     return () => { active = false; };
   }, []);
 
@@ -676,7 +680,7 @@ useEffect(() => {
           <>
             <section className="home-hero">
               <div className="hero-visual" aria-hidden="true">
-                <img className="hero-portal-image" src="/portal-hero.webp" alt="" />
+                <img className="hero-portal-image" src="/stream-finder-hero.webp" alt="" />
               </div>
               <div className="hero-copy">
                 <div className="hero-eyebrow"><span /> STREAM FINDER</div>
@@ -733,6 +737,13 @@ useEffect(() => {
             </section>
 
             <section className="popular-section">
+              <div className="section-heading">
+                <h2>Popular Movies &amp; Series</h2>
+                <span className="section-meta">Updated from TMDB</span>
+              </div>
+              {popularLoading && popularItems.length === 0 ? (
+                <p className="popular-loading">Loading popular titles…</p>
+              ) : (
               <div className="poster-row">
                 {popularItems.map((item) => (
                   <button className="poster-card" type="button" key={`${item.media_type}-${item.id}`} onClick={() => selectTmdbResult(item)}>
@@ -749,6 +760,7 @@ useEffect(() => {
                   </button>
                 ))}
               </div>
+              )}
             </section>
           </>
         )}
