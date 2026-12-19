@@ -114,6 +114,21 @@ function isDirectMedia(url: string) {
   return /\.(?:mp4|m4v|webm|mkv|mov|avi|m3u8|mpd|ts)(?:[?#]|$)/i.test(url);
 }
 
+function normalizeDownloads(value: unknown): VylaDownload[] {
+  const items = Array.isArray(value) ? value : value && typeof value === 'object' ? [value] : [];
+  return items.filter((item): item is VylaDownload =>
+    !!item &&
+    typeof item === 'object' &&
+    typeof (item as VylaDownload).url === 'string' &&
+    /^https?:\/\//i.test((item as VylaDownload).url)
+  );
+}
+
+function mergeDownloads(current: VylaDownload[], incoming: unknown): VylaDownload[] {
+  const seen = new Set(current.map(item => item.url));
+  return [...normalizeDownloads(incoming).filter(item => !seen.has(item.url)), ...current];
+}
+
 const panelStyle: React.CSSProperties = {
   margin: '24px 0', padding: '18px', border: '1px solid var(--line, rgba(170,200,230,.2))',
   borderRadius: '17px', background: 'rgba(12,27,44,.78)', color: 'var(--text, #eaf2fb)',
@@ -234,14 +249,13 @@ export function VylaPanel({ mediaId, mediaType, season, episode, onPlay }: VylaP
 
   const downloadOneSource = (source: VylaSource) => run(`download:${source.key}`, async () => {
     if (!hasId) throw new Error('Choose a movie or TV title first.');
-    const result = await request<{ downloads: VylaDownload[] }>(
+    const result = await request<{ downloads: VylaDownload | VylaDownload[] | null }>(
       `/download/${encodeURIComponent(source.key)}/${encodeURIComponent(mediaId)}${mediaQuery}`
     );
-    setDownloads(current => [
-      ...(result.downloads || []).filter(item => !current.some(existing => existing.url === item.url)),
-      ...current
-    ]);
+    const found = normalizeDownloads(result.downloads);
+    setDownloads(current => mergeDownloads(current, found));
     setTab('downloads');
+    if (!found.length) throw new Error(`${source.label} returned no download results.`);
   });
 
   const resolveStreams = () => run('streams', async () => {
@@ -256,6 +270,42 @@ export function VylaPanel({ mediaId, mediaType, season, episode, onPlay }: VylaP
     setFailures(result.failures || []);
     setTab('streams');
   });
+
+  // Resolve providers automatically whenever a valid TMDB/IMDb title or
+  // selected TV episode changes. Ignore stale responses if the user selects
+  // another title before the previous provider queries finish.
+  useEffect(() => {
+    if (!hasId) {
+      setStreams([]);
+      setFailures([]);
+      return;
+    }
+
+    let active = true;
+    setBusy('streams');
+    setError('');
+    setStreams([]);
+    setFailures([]);
+
+    request<{
+      streams: VylaPlayback[];
+      failures: Array<{ sourceKey: string; sourceLabel: string; error: string }>;
+    }>(`/resolve/${encodeURIComponent(mediaId)}${mediaQuery}`)
+      .then((result) => {
+        if (!active) return;
+        setStreams(result.streams || []);
+        setFailures(result.failures || []);
+        setTab('streams');
+      })
+      .catch((err: any) => {
+        if (active) setError(err?.message || 'Automatic stream resolution failed.');
+      })
+      .finally(() => {
+        if (active) setBusy(current => current === 'streams' ? null : current);
+      });
+
+    return () => { active = false; };
+  }, [mediaId, mediaType, season, episode, mediaQuery, hasId]);
 
   const loadEmbeds = () => run('embeds', async () => {
     if (!hasId) throw new Error('Choose a movie or TV title first.');
@@ -275,9 +325,11 @@ export function VylaPanel({ mediaId, mediaType, season, episode, onPlay }: VylaP
 
   const loadDownloads = () => run('downloads', async () => {
     if (!hasId) throw new Error('Choose a movie or TV title first.');
-    const result = await request<{ downloads: VylaDownload[] }>(`/downloads/${encodeURIComponent(mediaId)}${mediaQuery}`);
-    setDownloads(result.downloads || []);
+    const result = await request<{ downloads: VylaDownload | VylaDownload[] | null }>(`/downloads/${encodeURIComponent(mediaId)}${mediaQuery}`);
+    const found = normalizeDownloads(result.downloads);
+    setDownloads(found);
     setTab('downloads');
+    if (!found.length) setError('No download results were returned by the configured SDK providers.');
   });
 
   const probeHealth = () => run('health', async () => {
