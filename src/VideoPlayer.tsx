@@ -30,12 +30,28 @@ export interface Playback {
 }
 
 const MEDIA_EXT = /\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|flac|mp3|m4a|aac|ogg|oga|opus|wav|ogv|mpeg|mpg|m2ts|mts|3gp|3g2|f4v|wmv|asf)(?:[?#]|$)/i;
-const HLS_TYPES = [
+const HLS_TYPES = new Set([
   'application/vnd.apple.mpegurl',
   'application/x-mpegurl',
+  'application/mpegurl',
+  'application/m3u8',
+  'application/x-m3u8',
   'audio/mpegurl',
-  'audio/x-mpegurl'
-];
+  'audio/x-mpegurl',
+  'audio/vnd.apple.mpegurl',
+  'video/vnd.apple.mpegurl'
+]);
+
+const isHlsContentType = (contentType?: string) =>
+  HLS_TYPES.has((contentType || '').split(';')[0].trim().toLowerCase());
+
+const isHlsPath = (value: string) => {
+  try {
+    return /\\.(?:m3u8?|m3u)(?:$)/i.test(new URL(value, window.location.origin).pathname);
+  } catch {
+    return /\\.(?:m3u8?|m3u)(?:[?#]|$)/i.test(value);
+  }
+};
 const PENGU_HOST = /^https?:\/\/([^/?#]*\.)?pengu\.uk(?:[/:?#]|$)/i;
 
 /** Hide third-party CDN hostnames inside the same-origin HLS proxy URL. */
@@ -73,7 +89,7 @@ export function classifyResolved(originalUrl: string, info: ResolveInfo): Playba
 
   if (info.status >= 400) return iframe; // let the embed show its own error page
 
-  if (isHlsUrl(info.finalUrl) || HLS_TYPES.includes(ct)) {
+  if (isHlsUrl(info.finalUrl) || isHlsContentType(ct)) {
     return { mode: 'video', src: info.finalUrl, direct: true, hls: true, contentType: ct };
   }
 
@@ -195,7 +211,14 @@ export function VideoPlayer({
 
     if (hlsMode) {
       if (HLS.isSupported()) {
-        hls = new HLS();
+        hls = new HLS({
+          enableWorker: true,
+          enableSoftwareAES: true,
+          lowLatencyMode: false,
+          capLevelToPlayerSize: true,
+          startFragPrefetch: true,
+          backBufferLength: 90
+        });
         hls.on(HLS.Events.MANIFEST_PARSED, tryPlay);
         hls.on(HLS.Events.ERROR, (_event, data) => {
           if (!data.fatal || !hls) return; // hls.js recovers from non-fatal errors itself
