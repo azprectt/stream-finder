@@ -38,6 +38,10 @@ const HLS_TYPES = [
 ];
 const PENGU_HOST = /^https?:\/\/([^/?#]*\.)?pengu\.uk(?:[/:?#]|$)/i;
 
+/** Hide third-party CDN hostnames inside the same-origin HLS proxy URL. */
+const hlsProxyUrl = (url: string) =>
+  `/api/hls?u=${btoa(url).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')}`;
+
 export const isHlsUrl = (url: string) => /\.m3u8(?:[?#]|$)/i.test(url);
 
 /**
@@ -216,10 +220,10 @@ export function VideoPlayer({
               failHls('This stream could not be played.');
           }
         });
-        hls.loadSource(`/api/hls?url=${encodeURIComponent(src)}`);
+        hls.loadSource(hlsProxyUrl(src));
         hls.attachMedia(video);
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = `/api/hls?url=${encodeURIComponent(src)}`; // Safari native HLS via same-origin proxy
+        video.src = hlsProxyUrl(src); // Safari native HLS via same-origin proxy
         tryPlay();
       } else {
         setError('This browser cannot play HLS streams.');
