@@ -455,15 +455,6 @@ const providerStreams = [
       type: 'iframe'
     },
     {
-      title: 'Cinextream',
-      name: 'Cinextream',
-      url: type === 'series'
-        ? `https://cinextream.net/api/embed/tv/${tmdbProviderId}/${season}/${episode}?player=vidly`
-        : `https://cinextream.cc/api/embed/movie/${tmdbProviderId}`,
-      isIframe: true,
-      type: 'iframe'
-    },
-    {
       title: 'Vidora',
       name: 'Vidora',
       url: type === 'series'
