@@ -29,7 +29,7 @@ export interface Playback {
   contentType?: string;
 }
 
-const MEDIA_EXT = /\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|flac|mp3|m4a|aac|ogg|oga|opus|wav)(?:[?#]|$)/i;
+const MEDIA_EXT = /\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|flac|mp3|m4a|aac|ogg|oga|opus|wav|ogv|mpeg|mpg|m2ts|mts|3gp|3g2|f4v|wmv|asf)(?:[?#]|$)/i;
 const HLS_TYPES = [
   'application/vnd.apple.mpegurl',
   'application/x-mpegurl',
