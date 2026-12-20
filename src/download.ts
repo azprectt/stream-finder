@@ -728,9 +728,10 @@ async function openDeferredDownloadSink(filename: string, mime: string): Promise
   const picker = (window as any).showSaveFilePicker as
     | ((options: unknown) => Promise<any>)
     | undefined;
-  const activation = (navigator as any).userActivation as { isActive: boolean } | undefined;
-
-  if (picker && (!activation || activation.isActive)) {
+  // Attempt the picker immediately from the Download button's click path.
+  // The browser is the authority on whether the gesture is still valid; checking
+  // userActivation here can incorrectly skip the picker in some Chromium contexts.
+  if (picker) {
     const ext = filename.includes('.') ? '.' + filename.split('.').pop() : '';
     let handle: any;
     try {
