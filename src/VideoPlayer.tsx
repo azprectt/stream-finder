@@ -165,7 +165,7 @@ export function VideoPlayer({
   const contentType = playback?.contentType;
 
   // Download: HLS VOD is stitched together in the browser; plain files are fetched in ranged pieces.
-  const [dlProgress, setDlProgress] = useState<{ done: number; total: number } | null>(null);
+  const [dlProgress, setDlProgress] = useState<{ done: number; total: number; message?: string } | null>(null);
   const [dlMessage, setDlMessage] = useState<string | null>(null);
   const [dlVerb, setDlVerb] = useState('Downloading');
   const [preparedMp4, setPreparedMp4] = useState<PreparedMp4Download | null>(null);
