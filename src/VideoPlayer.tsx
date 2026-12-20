@@ -108,76 +108,11 @@ export function VideoPlayer({
   isPPV = false
 }: VideoPlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const playerShellRef = useRef<HTMLDivElement>(null);
-  const iframeRef = useRef<HTMLIFrameElement>(null);
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  const [cssFullscreen, setCssFullscreen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
   const [resolved, setResolved] = useState<{ url: string; playback: Playback } | null>(null);
 
   const mustResolve = needsResolve(url, isIframeFlag);
-
-  useEffect(() => {
-    const syncFullscreen = () => {
-      const active =
-        document.fullscreenElement === playerShellRef.current ||
-        document.fullscreenElement === iframeRef.current ||
-        document.fullscreenElement === document.documentElement;
-      setIsFullscreen(active || cssFullscreen);
-      if (active) setCssFullscreen(false);
-    };
-    document.addEventListener('fullscreenchange', syncFullscreen);
-    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
-  }, [cssFullscreen]);
-
-  const toggleFullscreen = async () => {
-    const shell = playerShellRef.current;
-    if (!shell) return;
-    if (cssFullscreen) {
-      setCssFullscreen(false);
-      setIsFullscreen(false);
-      return;
-    }
-
-    const activeElement = document.fullscreenElement;
-    if (activeElement) {
-      try {
-        await document.exitFullscreen();
-      } catch (err) {
-        console.warn('Could not exit native fullscreen:', err);
-      }
-      return;
-    }
-
-    // Fullscreen the wrapper so the custom fullscreen control stays visible.
-    // Fullscreening the iframe itself hides this button behind the iframe.
-    if (typeof shell.requestFullscreen === 'function') {
-      try {
-        await shell.requestFullscreen();
-        setIsFullscreen(true);
-        return;
-      } catch (err) {
-        console.warn('Player fullscreen request was rejected:', err);
-      }
-    }
-
-    // Last native fallback: fullscreen the document, which still contains the
-    // player controls. Avoid fullscreening the iframe directly.
-    if (typeof document.documentElement.requestFullscreen === 'function') {
-      try {
-        await document.documentElement.requestFullscreen();
-        setIsFullscreen(true);
-        return;
-      } catch (err) {
-        console.warn('Document fullscreen request was rejected:', err);
-      }
-    }
-
-    // CSS fallback fills this document's viewport when native fullscreen is blocked.
-    setCssFullscreen(true);
-    setIsFullscreen(true);
-  };
 
   const playback = useMemo<Playback | null>(() => {
     if (!url) return null;
@@ -335,45 +270,16 @@ export function VideoPlayer({
 
   return (
     <div
-      ref={playerShellRef}
       style={{
-        borderRadius: isFullscreen ? 0 : '10px',
-        position: cssFullscreen ? 'fixed' : 'relative',
-        inset: cssFullscreen ? 0 : undefined,
-        zIndex: cssFullscreen ? 2147483000 : undefined,
-        maxWidth: cssFullscreen ? '100vw' : undefined,
-        maxHeight: cssFullscreen ? '100vh' : undefined,
+        position: 'relative',
         overflow: 'hidden',
         background: '#000',
-        minWidth: isFullscreen ? '100vw' : undefined,
-        minHeight: isFullscreen ? '100vh' : undefined,
-        aspectRatio: isFullscreen ? 'auto' : '16 / 9',
-        width: isFullscreen ? '100vw' : '100%',
-        height: isFullscreen ? '100vh' : 'auto',
-        border: isFullscreen ? 'none' : '1px solid var(--line)'
+        width: '100%',
+        aspectRatio: '16 / 9',
+        border: '1px solid var(--line)',
+        borderRadius: '10px'
       }}
     >
-      <button
-        type="button"
-        onClick={() => void toggleFullscreen()}
-        aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-        title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-        style={{
-          position: 'absolute',
-          zIndex: 5,
-          top: '10px',
-          right: '10px',
-          padding: '7px 10px',
-          border: '1px solid rgba(255,255,255,.35)',
-          borderRadius: '7px',
-          background: 'rgba(0,0,0,.72)',
-          color: '#fff',
-          cursor: 'pointer',
-          fontSize: '18px',
-          lineHeight: 1
-        }}
-      >{isFullscreen ? '⤢' : '⛶'}</button>
-
       {/* No stream selected */}
       {!url && <div style={centered}>No stream selected</div>}
 
@@ -400,11 +306,9 @@ export function VideoPlayer({
         />
       )}
 
-      {/* iframe: only rendered when there is a src, so "Unable to load player" can't appear beside it.
-          Sandbox is enabled for everything except PPV streams. */}
+      {/* iframe embeds remain separate from direct media playback. */}
       {playback?.mode === 'iframe' && (
         <iframe
-          ref={iframeRef}
           key={`${playback.src}:${isPPV ? 'ppv' : 'std'}`}
           src={playback.src}
           sandbox={isPPV ? undefined : 'allow-scripts allow-same-origin allow-forms'}
