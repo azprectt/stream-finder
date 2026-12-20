@@ -300,7 +300,7 @@ export function createApp() {
                       : '';
 
                 const isDirectMedia =
-                  /\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|ogg)(?:[?#]|$)/i.test(
+                  /\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|ogg|oga|opus|flac|wav|ogv|mpeg|mpg|m2ts|mts|3gp|3g2|f4v|wmv|asf)(?:[?#]|$)/i.test(
                     streamUrl
                   );
 
@@ -349,7 +349,7 @@ export function createApp() {
 
         if (url.includes('pengu.uk/play')) return true;
 
-        if (/\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|ogg)(?:[?#]|$)/i.test(url)) {
+        if (/\.(m3u8|mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|ogg|oga|opus|flac|wav|ogv|mpeg|mpg|m2ts|mts|3gp|3g2|f4v|wmv|asf)(?:[?#]|$)/i.test(url)) {
           return true;
         }
 
