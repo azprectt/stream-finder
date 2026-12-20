@@ -751,7 +751,10 @@ const providerStreams = [
   // This avoids browser CORS failures from third-party segment CDNs.
   app.get('/api/hls', async (c) => {
     try {
-      const rawUrl = c.req.query('url');
+      const encodedUrl = c.req.query('u');
+      const rawUrl = encodedUrl
+        ? Buffer.from(encodedUrl, 'base64url').toString('utf8')
+        : c.req.query('url');
       const range = c.req.header('range');
       if (!rawUrl) return c.json({ error: 'URL required' }, 400);
       if (range && !/^bytes=\d*-\d*$/.test(range)) {
@@ -803,7 +806,7 @@ const providerStreams = [
           try {
             const resource = new URL(value, target);
             if (resource.protocol !== 'http:' && resource.protocol !== 'https:') return value;
-            return `/api/hls?url=${encodeURIComponent(resource.toString())}`;
+            return `/api/hls?u=${Buffer.from(resource.toString(), 'utf8').toString('base64url')}`;
           } catch {
             return value;
           }
