@@ -9,7 +9,21 @@
  *   written to disk in order. Live streams (no #EXT-X-ENDLIST) cannot be downloaded.
  */
 
-import { makeRemuxer } from 'libav-wasm';
+import {
+  ALL_FORMATS,
+  BlobSource,
+  canDecodeAudio,
+  canDecodeVideo,
+  canEncodeAudio,
+  canEncodeVideo,
+  Conversion,
+  Input,
+  Mp4OutputFormat,
+  Output,
+  StreamTarget,
+  UrlSource
+} from 'mediabunny';
+import type { AudioCodec, StreamTargetChunk, VideoCodec } from 'mediabunny';
 
 export interface DownloadProgress {
   done: number;
@@ -577,362 +591,383 @@ export async function downloadFile(
 /* MKV -> MP4 conversion while downloading                              */
 /* ------------------------------------------------------------------ */
 
-const REMUX_BUFFER = 2_500_000;
 
-type Remuxer = Awaited<ReturnType<typeof makeRemuxer>>;
-type RemuxHeader = Awaited<ReturnType<Remuxer['init']>>;
+/* ------------------------------------------------------------------ */
+/* MKV -> compatible MP4 transcoding                                  */
+/* ------------------------------------------------------------------ */
 
-/** Finds a route (CDN direct, then the proxy) that answers ranged reads, and the file's byte length. */
-async function findRangeSource(
-  src: string,
-  signal: AbortSignal
-): Promise<{ urlFor: () => string; length: number } | null> {
-  const routes: Array<() => string> = [];
-  if (/^https:\/\//i.test(src)) routes.push(() => src);
-  routes.push(() => `/api/video?url=${encodeURIComponent(src)}`);
-
-  for (const urlFor of routes) {
-    try {
-      const res = await fetch(urlFor(), { signal, headers: { Range: 'bytes=0-1' } });
-      await res.body?.cancel();
-      if (res.status !== 206) continue;
-      const range = parseContentRange(res.headers.get('content-range'));
-      // Only accept a genuine response for the exact probe range. Some CDNs return
-      // 206 with a missing or inconsistent Content-Range header.
-      if (range && range.start === 0 && range.end === 1 && range.total && range.total > 1) {
-        return { urlFor, length: range.total };
-      }
-    } catch {
-      if (signal.aborted) throw new DownloadCancelled();
-    }
-  }
-  return null;
+export interface PreparedMp4Download {
+  file: File;
+  filename: string;
+  dispose: () => void;
 }
 
-const withTimeout = <T>(promise: Promise<T>, ms: number, message: string): Promise<T> => {
-  let timer: ReturnType<typeof setTimeout>;
-  return Promise.race([
-    promise,
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(message)), ms);
-    })
-  ]).finally(() => clearTimeout(timer));
-};
-
-/* ---- timestamp normalisation for the saved MP4 ------------------------------------------ */
-
-interface BoxInfo {
-  type: string;
-  start: number;
-  header: number;
-  size: number;
+interface StagedMp4File {
+  handle: FileSystemFileHandle;
+  writable: FileSystemWritableFileStream;
+  target: StreamTarget;
+  dispose: () => void;
 }
 
-function* readBoxes(view: DataView, start: number, end: number): Generator<BoxInfo> {
-  let at = start;
-  while (at + 8 <= end) {
-    let size = view.getUint32(at, false);
-    let header = 8;
-    if (size === 1) {
-      if (at + 16 > end) return;
-      size = Number(view.getBigUint64(at + 8, false));
-      header = 16;
-    } else if (size === 0) {
-      size = end - at;
-    }
-    if (size < header || at + size > end) return;
-    const type = String.fromCharCode(
-      view.getUint8(at + 4), view.getUint8(at + 5), view.getUint8(at + 6), view.getUint8(at + 7)
+/**
+ * Create a private temporary output file. The user-visible save destination is
+ * deliberately not opened here: the file is not offered for download until the
+ * transcode has finished and the resulting MP4 has been reopened and validated.
+ */
+async function createStagedMp4File(): Promise<StagedMp4File> {
+  const storage = navigator.storage as StorageManager & {
+    getDirectory?: () => Promise<FileSystemDirectoryHandle>;
+  };
+
+  if (typeof storage?.getDirectory !== 'function') {
+    throw new ConversionUnavailable(
+      'this browser does not support private temporary files. Update Chrome or Edge and try again'
     );
-    yield { type, start: at, header, size };
-    at += size;
-  }
-}
-
-const childBoxes = (view: DataView, parent: BoxInfo, type: string): BoxInfo[] =>
-  Array.from(readBoxes(view, parent.start + parent.header, parent.start + parent.size)).filter(b => b.type === type);
-
-/**
- * libav-wasm writes every fragment 10 s late so a streaming player never sees a negative time, and
- * relies on the player's timestampOffset to undo it. A saved file has no such player, so it would
- * start 10 s in. This subtracts the same amount from every fragment's decode time (tfdt), based on
- * the first fragment, so the saved MP4 starts at 0 with audio and video still in sync.
- */
-function hasTopLevelMp4Box(data: Uint8Array, type: string): boolean {
-  if (!data.byteLength) return false;
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  return Array.from(readBoxes(view, 0, data.byteLength)).some(box => box.type === type);
-}
-
-function makeTimestampNormalizer(init: Uint8Array): (fragment: Uint8Array) => void {
-  const timescales = new Map<number, number>();
-  const initView = new DataView(init.buffer, init.byteOffset, init.byteLength);
-  for (const moov of readBoxes(initView, 0, init.byteLength)) {
-    if (moov.type !== 'moov') continue;
-    for (const trak of childBoxes(initView, moov, 'trak')) {
-      const tkhd = childBoxes(initView, trak, 'tkhd')[0];
-      const mdia = childBoxes(initView, trak, 'mdia')[0];
-      const mdhd = mdia && childBoxes(initView, mdia, 'mdhd')[0];
-      if (!tkhd || !mdhd) continue;
-      const trackId = initView.getUint32(tkhd.start + tkhd.header + (initView.getUint8(tkhd.start + tkhd.header) === 1 ? 20 : 12), false);
-      const timescale = initView.getUint32(mdhd.start + mdhd.header + (initView.getUint8(mdhd.start + mdhd.header) === 1 ? 20 : 12), false);
-      if (timescale > 0) timescales.set(trackId, timescale);
-    }
   }
 
-  let shiftSeconds: number | null = null;
+  const root = await storage.getDirectory();
+  const randomId =
+    typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const name = `streamfinder-convert-${randomId}.mp4`;
 
-  return (fragment: Uint8Array) => {
-    const view = new DataView(fragment.buffer, fragment.byteOffset, fragment.byteLength);
-    for (const moof of readBoxes(view, 0, fragment.byteLength)) {
-      if (moof.type !== 'moof') continue;
-      const tracks: Array<{ timescale: number; tfdt: BoxInfo }> = [];
-      for (const traf of childBoxes(view, moof, 'traf')) {
-        const tfhd = childBoxes(view, traf, 'tfhd')[0];
-        const tfdt = childBoxes(view, traf, 'tfdt')[0];
-        if (!tfhd || !tfdt) continue;
-        const timescale = timescales.get(view.getUint32(tfhd.start + tfhd.header + 4, false));
-        if (timescale) tracks.push({ timescale, tfdt });
-      }
+  let handle: FileSystemFileHandle | null = null;
+  let writable: FileSystemWritableFileStream | null = null;
 
-      const read = (t: BoxInfo) => {
-        const base = t.start + t.header;
-        return view.getUint8(base) === 1 ? Number(view.getBigUint64(base + 4, false)) : view.getUint32(base + 4, false);
-      };
+  try {
+    handle = await root.getFileHandle(name, { create: true });
+    writable = await handle.createWritable();
 
-      if (shiftSeconds === null && tracks.length) {
-        // The earliest track in the first fragment becomes time zero.
-        shiftSeconds = Math.min(...tracks.map(t => read(t.tfdt) / t.timescale));
-      }
-      if (!shiftSeconds) continue;
+    const targetStream = new WritableStream<StreamTargetChunk>({
+      write: chunk => writable!.write(chunk),
+      close: () => writable!.close(),
+      abort: reason => writable!.abort(reason)
+    });
 
-      for (const { timescale, tfdt } of tracks) {
-        const base = tfdt.start + tfdt.header;
-        const next = Math.max(0, read(tfdt) - Math.round(shiftSeconds * timescale));
-        if (view.getUint8(base) === 1) view.setBigUint64(base + 4, BigInt(next), false);
-        else view.setUint32(base + 4, Math.min(next, 0xffffffff), false);
-      }
-    }
-  };
-}
-
-/**
- * Buffer a converted file and start the browser download only after close().
- * Unlike openSink(), this never creates a visible/incomplete download while the
- * remuxer is still working. The size cap prevents unbounded memory use.
- */
-async function openDeferredDownloadSink(filename: string, mime: string): Promise<Sink> {
-  // Start the save picker while the Download button's user activation is still fresh.
-  // File System Access writes are staged by the browser and committed only on close(),
-  // so the destination never contains a partially converted MP4.
-  const picker = (window as any).showSaveFilePicker as
-    | ((options: unknown) => Promise<any>)
-    | undefined;
-  // Attempt the picker immediately from the Download button's click path.
-  // The browser is the authority on whether the gesture is still valid; checking
-  // userActivation here can incorrectly skip the picker in some Chromium contexts.
-  if (picker) {
-    const ext = filename.includes('.') ? '.' + filename.split('.').pop() : '';
-    let handle: any;
-    try {
-      try {
-        handle = await picker({
-          suggestedName: filename,
-          types: ext ? [{ description: 'MP4 video', accept: { [mime]: [ext] } }] : undefined
-        });
-      } catch (err) {
-        if ((err as { name?: string })?.name !== 'TypeError') throw err;
-        handle = await picker({ suggestedName: filename });
-      }
-    } catch (err) {
-      if ((err as { name?: string })?.name === 'AbortError') throw new DownloadCancelled();
-      throw err;
-    }
-
-    const writable = await handle.createWritable();
+    let disposed = false;
     return {
-      write: chunk => writable.write(chunk),
-      close: () => writable.close(),
-      abort: () => writable.abort().catch(() => undefined)
+      handle,
+      writable,
+      target: new StreamTarget(targetStream),
+      dispose: () => {
+        if (disposed) return;
+        disposed = true;
+        void root.removeEntry(name).catch(() => undefined);
+      }
     };
+  } catch (err) {
+    if (writable) await writable.abort().catch(() => undefined);
+    if (handle) await root.removeEntry(name).catch(() => undefined);
+    throw err;
+  }
+}
+
+async function validatePreparedMp4(file: File, sourceHadAudio: boolean): Promise<void> {
+  if (file.size < 1024) {
+    throw new ConversionUnavailable('the completed output was unexpectedly empty');
   }
 
-  // Browsers without the File System Access API must buffer until validation passes.
-  const parts: BlobPart[] = [];
-  let size = 0;
-  return {
-    async write(chunk) {
-      size += chunk.byteLength;
-      if (size > MAX_IN_MEMORY_BYTES) {
-        throw new Error('The converted file is too large to prepare in this browser. Try a smaller source.');
-      }
-      parts.push(chunk.slice().buffer);
-    },
-    async close() {
-      const blob = new Blob(parts, { type: mime });
-      const href = URL.createObjectURL(blob);
-      triggerBrowserDownload(href, filename);
-      setTimeout(() => URL.revokeObjectURL(href), 60_000);
-      parts.length = 0;
-    },
-    async abort() {
-      parts.length = 0;
-      size = 0;
+  const verificationInput = new Input({
+    formats: ALL_FORMATS,
+    source: new BlobSource(file)
+  });
+
+  try {
+    if (!(await verificationInput.canRead())) {
+      throw new ConversionUnavailable('the completed file could not be read as a media file');
     }
-  };
+
+    const mimeType = await verificationInput.getMimeType();
+    if (!mimeType.toLowerCase().startsWith('video/mp4')) {
+      throw new ConversionUnavailable('the output container is not a standard MP4');
+    }
+
+    const videoTrack = await verificationInput.getPrimaryVideoTrack();
+    if (!videoTrack || (await videoTrack.getCodec()) !== 'avc') {
+      throw new ConversionUnavailable('the output does not contain H.264 video');
+    }
+
+    const duration = await videoTrack.getDurationFromMetadata();
+    if (duration !== null && (!Number.isFinite(duration) || duration <= 0)) {
+      throw new ConversionUnavailable('the output video has an invalid duration');
+    }
+
+    const audioTrack = await verificationInput.getPrimaryAudioTrack();
+    if (sourceHadAudio && (!audioTrack || (await audioTrack.getCodec()) !== 'aac')) {
+      throw new ConversionUnavailable('the output does not contain the expected AAC audio track');
+    }
+  } finally {
+    verificationInput.dispose();
+  }
 }
 
 /**
- * Convert an MKV (or other container) to MP4 while downloading it, using the same in-browser
- * libav remuxer the player uses. Video is copied untouched; audio the browser cannot take in an
- * MP4 is re-encoded to AAC. The result is a fragmented MP4, which plays in VLC, mpv and browsers.
+ * Transcode an MKV to a conventional MP4 using browser encoders:
+ *   - Video is always re-encoded to H.264/AVC.
+ *   - The primary audio track is re-encoded to stereo AAC at 48 kHz.
+ *   - The output is staged in OPFS and is not offered to the user until
+ *     Conversion.execute() resolves and a second Input can validate the file.
  *
- * Throws ConversionUnavailable (before writing anything) if this file can't be converted here,
- * so the caller can offer the original file instead.
+ * Browsers must be able to decode the source codecs and encode H.264/AAC.
+ * Unsupported codecs fail safely; no incorrectly named .mp4 is created.
  */
 export async function downloadMkvAsMp4(
   src: string,
   baseName: string,
   onProgress: (progress: DownloadProgress) => void,
   signal: AbortSignal
-): Promise<void> {
-  // Open the save destination immediately from the Download click. The browser
-  // stages File System Access writes and only commits the completed file on close().
-  const filename = `${sanitizeFilename(baseName)}.mp4`;
-  const sink = await openDeferredDownloadSink(filename, 'video/mp4');
+): Promise<PreparedMp4Download> {
+  let input: Input | null = null;
+  let conversion: Conversion | null = null;
+  let output: Output | null = null;
+  let staged: StagedMp4File | null = null;
+  let completed = false;
 
-  let workerUrl: string | null = null;
-  let remuxer: Remuxer | null = null;
-  let furthest = 0;
-  let written = false;
+  const onAbort = () => {
+    if (conversion) {
+      void conversion.cancel().catch(() => undefined);
+    } else {
+      input?.dispose();
+    }
+  };
+
+  signal.addEventListener('abort', onAbort, { once: true });
 
   try {
-    const source = await findRangeSource(src, signal);
-    if (!source) {
-      throw new ConversionUnavailable('this server does not support ranged reads');
-    }
-    const { urlFor, length } = source;
+    if (signal.aborted) throw new DownloadCancelled();
 
-    const workerScript = new URL('/libav/worker.js', window.location.origin).toString();
-    workerUrl = URL.createObjectURL(
-      new Blob([`importScripts(${JSON.stringify(workerScript)});`], { type: 'application/javascript' })
+    // Route all byte-range reads through the same-origin proxy so provider CDN
+    // CORS settings do not prevent the converter from reading the MKV.
+    input = new Input({
+      formats: ALL_FORMATS,
+      source: new UrlSource(
+        `/api/video?url=${encodeURIComponent(src)}`,
+        { maxCacheSize: 64 * 1024 * 1024, parallelism: 4 }
+      )
+    });
+
+    onProgress({ done: 0, total: 100 });
+    if (!(await input.canRead())) {
+      throw new ConversionUnavailable('the source is not a supported media file');
+    }
+
+    const videoTrack = await input.getPrimaryVideoTrack();
+    if (!videoTrack) {
+      throw new ConversionUnavailable('the source does not contain a video track');
+    }
+
+    const sourceVideoCodec = await videoTrack.getCodec();
+    if (!sourceVideoCodec || !(await canDecodeVideo(sourceVideoCodec as VideoCodec))) {
+      throw new ConversionUnavailable('this browser cannot decode the source video codec');
+    }
+
+    const sourceAudioTrack = await input.getPrimaryAudioTrack();
+    if (sourceAudioTrack) {
+      const sourceAudioCodec = await sourceAudioTrack.getCodec();
+      if (!sourceAudioCodec || !(await canDecodeAudio(sourceAudioCodec as AudioCodec))) {
+        throw new ConversionUnavailable('this browser cannot decode the source audio codec');
+      }
+    }
+
+    const width = await videoTrack.getDisplayWidth();
+    const height = await videoTrack.getDisplayHeight();
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      throw new ConversionUnavailable('the source video dimensions could not be detected');
+    }
+
+    const videoBitrate = Math.min(
+      24_000_000,
+      Math.max(3_000_000, Math.round((width * height / (1920 * 1080)) * 8_000_000))
     );
 
-    let header: RemuxHeader;
-    try {
-      remuxer = await withTimeout(
-        makeRemuxer({
-          publicPath: new URL('/libav/', window.location.origin).toString(),
-          workerUrl,
-          bufferSize: REMUX_BUFFER,
-          length,
-          read: async (offset: number, size: number) => {
-            if (offset >= length) return new Uint8Array(0).buffer;
-            const end = Math.min(offset + Math.min(size, PROXY_CHUNK), length) - 1;
-            let lastError: unknown;
-            const proxyUrl = `/api/video?url=${encodeURIComponent(src)}`;
-            const readUrls = [urlFor()];
-            // A CDN may pass the initial range probe but intermittently fail later
-            // ranges. Retry those reads through the same-origin proxy before failing.
-            if (!readUrls.includes(proxyUrl)) readUrls.push(proxyUrl);
-
-            for (let attempt = 0; attempt < SEGMENT_RETRIES; attempt += 1) {
-              if (signal.aborted) throw new DownloadCancelled();
-
-              for (const readUrl of readUrls) {
-                try {
-                  const res = await fetch(readUrl, { signal, headers: { Range: `bytes=${offset}-${end}` } });
-                  if (res.status !== 206) throw new Error(`Range request failed (${res.status}).`);
-
-                  // Do not feed a CDN's partial, shifted, or incorrectly cached response
-                  // into libav. A few sources return 206 even when the requested range is
-                  // not the range described by their headers.
-                  const range = parseContentRange(res.headers.get('content-range'));
-                  const expectedBytes = end - offset + 1;
-                  if (
-                    !range ||
-                    range.start !== offset ||
-                    range.end !== end ||
-                    range.total !== length
-                  ) {
-                    throw new Error('The source returned an invalid byte range.');
-                  }
-
-                  const buf = await res.arrayBuffer();
-                  if (buf.byteLength !== expectedBytes) {
-                    throw new Error('The source returned an incomplete byte range.');
-                  }
-                  furthest = Math.max(furthest, offset + buf.byteLength);
-                  return buf;
-                } catch (err) {
-                  if (signal.aborted) throw new DownloadCancelled();
-                  lastError = err;
-                }
-              }
-
-              await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
-            }
-            throw lastError instanceof Error ? lastError : new Error('Read failed.');
-          }
-        }),
-        30000,
-        'the converter did not load'
-      );
-      header = await withTimeout(remuxer.init(), 60000, 'the file could not be opened');
-    } catch (err) {
-      if (signal.aborted) throw new DownloadCancelled();
-      throw new ConversionUnavailable(err instanceof Error ? err.message : 'the converter failed to start');
+    if (!(await canEncodeVideo('avc', { width, height, bitrate: videoBitrate }))) {
+      throw new ConversionUnavailable('this browser cannot encode H.264 at the source resolution');
     }
 
-    const headerBytes = new Uint8Array(header.data);
-    // A converter can initialize successfully yet still emit a broken or empty MP4
-    // header for an input it cannot remux. Never save that output with an .mp4 suffix.
-    if (!hasTopLevelMp4Box(headerBytes, 'ftyp') || !hasTopLevelMp4Box(headerBytes, 'moov')) {
-      throw new ConversionUnavailable('the converter did not produce a valid MP4 header');
+    if (
+      sourceAudioTrack &&
+      !(await canEncodeAudio('aac', {
+        numberOfChannels: 2,
+        sampleRate: 48_000,
+        bitrate: 192_000
+      }))
+    ) {
+      throw new ConversionUnavailable('this browser cannot encode AAC audio');
     }
 
-    const normalize = makeTimestampNormalizer(headerBytes);
-    let sawMediaFragment = false;
-    let sawMediaData = false;
-    await sink.write(headerBytes);
-    written = true;
-    onProgress({ done: 0, total: length });
-
-    for (;;) {
-      if (signal.aborted) throw new DownloadCancelled();
-      const chunk = await remuxer.read();
-      if (signal.aborted || chunk.cancelled) throw new DownloadCancelled();
-      if (chunk.data.byteLength) {
-        const bytes = new Uint8Array(chunk.data);
-        sawMediaFragment ||= hasTopLevelMp4Box(bytes, 'moof');
-        sawMediaData ||= hasTopLevelMp4Box(bytes, 'mdat');
-        normalize(bytes);
-        await sink.write(bytes);
-      }
-      onProgress({ done: Math.min(furthest, length), total: length });
-      if (chunk.finished) break;
-    }
-
-    // A valid fragmented MP4 needs both fragment metadata and media payload.
-    // This catches premature EOF and remuxer failures that previously produced
-    // a file named .mp4 even though it could not be played.
-    if (!sawMediaFragment || !sawMediaData) {
-      throw new Error('Conversion ended before a complete MP4 video stream was produced. Try another source.');
-    }
-
-    await sink.close();
-  } catch (err) {
-    await sink.abort();
     if (signal.aborted) throw new DownloadCancelled();
-    // Only "nothing written yet" failures are recoverable by saving the original file instead.
-    if (written && err instanceof ConversionUnavailable) throw new Error(err.message);
+
+    staged = await createStagedMp4File();
+    output = new Output({
+      format: new Mp4OutputFormat(),
+      target: staged.target
+    });
+
+    try {
+      conversion = await Conversion.init({
+        input,
+        output,
+        tracks: 'primary',
+        video: {
+          codec: 'avc',
+          bitrate: videoBitrate,
+          forceTranscode: true,
+          hardwareAcceleration: 'no-preference'
+        },
+        audio: sourceAudioTrack
+          ? {
+              codec: 'aac',
+              bitrate: 192_000,
+              numberOfChannels: 2,
+              sampleRate: 48_000,
+              forceTranscode: true
+            }
+          : { discard: true }
+      });
+    } catch (err) {
+      throw new ConversionUnavailable(
+        err instanceof Error ? err.message : 'the MP4 conversion could not be prepared'
+      );
+    }
+
+    if (!conversion.isValid) {
+      throw new ConversionUnavailable(
+        'the browser cannot convert all required video and audio tracks'
+      );
+    }
+
+    conversion.onProgress = progress => {
+      if (signal.aborted) return;
+      // Keep this below 100 until execute() resolves and the output is validated.
+      onProgress({ done: Math.min(99, Math.floor(progress * 99)), total: 100 });
+    };
+
+    if (signal.aborted) throw new DownloadCancelled();
+
+    // This promise resolves only after encoding and MP4 finalization are complete.
+    // A progress callback of 1 is not treated as completion.
+    await conversion.execute();
+
+    if (signal.aborted) throw new DownloadCancelled();
+
+    const rawFile = await staged.handle.getFile();
+    const filename = `${sanitizeFilename(baseName)}.mp4`;
+    const verifiedFile = new File([rawFile], filename, { type: 'video/mp4' });
+
+    await validatePreparedMp4(verifiedFile, !!sourceAudioTrack);
+
+    if (signal.aborted) throw new DownloadCancelled();
+
+    completed = true;
+    onProgress({ done: 100, total: 100 });
+
+    const prepared: PreparedMp4Download = {
+      file: verifiedFile,
+      filename,
+      dispose: staged.dispose
+    };
+
+    return prepared;
+  } catch (err) {
+    if (signal.aborted || err instanceof DownloadCancelled) {
+      throw new DownloadCancelled();
+    }
     throw err;
   } finally {
-    try {
-      await remuxer?.destroy();
-    } catch {
-      /* worker already gone */
+    signal.removeEventListener('abort', onAbort);
+    input?.dispose();
+
+    if (!completed) {
+      try {
+        await conversion?.cancel();
+      } catch {
+        /* the conversion may already have canceled its output */
+      }
+      try {
+        await output?.cancel();
+      } catch {
+        /* output may already be canceled or finalized */
+      }
+      if (staged) {
+        await staged.writable.abort().catch(() => undefined);
+        staged.dispose();
+      }
     }
-    if (workerUrl) URL.revokeObjectURL(workerUrl);
+  }
+}
+
+/**
+ * Save a previously converted MP4. The Save As picker is opened only after
+ * conversion and validation have completed. This function is called directly
+ * from the user's Save MP4 button, preserving browser user activation.
+ */
+export async function savePreparedMp4(
+  prepared: PreparedMp4Download,
+  onProgress: (progress: DownloadProgress) => void,
+  signal: AbortSignal
+): Promise<void> {
+  const picker = (window as any).showSaveFilePicker as
+    | ((options: unknown) => Promise<any>)
+    | undefined;
+
+  if (!picker) {
+    if (signal.aborted) throw new DownloadCancelled();
+
+    const href = URL.createObjectURL(prepared.file);
+    triggerBrowserDownload(href, prepared.filename);
+    onProgress({ done: prepared.file.size, total: prepared.file.size });
+
+    // Keep the staged file and URL alive while the browser reads the download.
+    setTimeout(() => URL.revokeObjectURL(href), 60 * 60 * 1000);
+    setTimeout(() => prepared.dispose(), 60 * 60 * 1000);
+    return;
+  }
+
+  let handle: any;
+  try {
+    try {
+      handle = await picker({
+        suggestedName: prepared.filename,
+        types: [{ description: 'MP4 video', accept: { 'video/mp4': ['.mp4'] } }]
+      });
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'TypeError') {
+        handle = await picker({ suggestedName: prepared.filename });
+      } else {
+        throw err;
+      }
+    }
+  } catch (err) {
+    if ((err as { name?: string })?.name === 'AbortError') throw new DownloadCancelled();
+    throw err;
+  }
+
+  const writable = await handle.createWritable();
+  const reader = prepared.file.stream().getReader();
+  let written = 0;
+
+  try {
+    for (;;) {
+      if (signal.aborted) throw new DownloadCancelled();
+
+      const result = await reader.read();
+      if (result.done) break;
+
+      await writable.write(result.value);
+      written += result.value.byteLength;
+      onProgress({ done: written, total: prepared.file.size });
+    }
+
+    if (signal.aborted) throw new DownloadCancelled();
+    await writable.close();
+    prepared.dispose();
+  } catch (err) {
+    await reader.cancel().catch(() => undefined);
+    await writable.abort(err).catch(() => undefined);
+    if (signal.aborted || err instanceof DownloadCancelled) throw new DownloadCancelled();
+    throw err;
+  } finally {
+    reader.releaseLock();
   }
 }
