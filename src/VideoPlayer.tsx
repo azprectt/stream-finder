@@ -216,10 +216,10 @@ export function VideoPlayer({
               failHls('This stream could not be played.');
           }
         });
-        hls.loadSource(src);
+        hls.loadSource(`/api/hls?url=${encodeURIComponent(src)}`);
         hls.attachMedia(video);
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = src; // Safari native HLS
+        video.src = `/api/hls?url=${encodeURIComponent(src)}`; // Safari native HLS via same-origin proxy
         tryPlay();
       } else {
         setError('This browser cannot play HLS streams.');
