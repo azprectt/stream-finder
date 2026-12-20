@@ -331,7 +331,7 @@ export const vyla = {
           for (const candidate of candidates) {
             if (typeof candidate?.url !== 'string' || !/^https?:\/\//i.test(candidate.url)) continue;
             const url = candidate.url;
-            const direct = /\.(?:mp4|m4v|webm|mkv|mov|avi|m3u8|mpd|ts)(?:[?#]|$)/i.test(url);
+            const direct = /\.(?:mp4|m4v|webm|mkv|mov|avi|m3u8|ts|mp3|m4a|aac|ogg|oga|opus|flac|wav|ogv|mpeg|mpg|m2ts|mts|3gp|3g2|f4v|wmv|asf)(?:[?#]|$)/i.test(url);
             streams.push(toSerializable({
               ...candidate,
               url,
