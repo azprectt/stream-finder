@@ -920,8 +920,26 @@ const providerStreams = [
         headers.set('accept-ranges', 'bytes');
       }
 
+      // ?download=1 turns the response into a file save instead of inline playback.
+      if (c.req.query('download') === '1' && upstream.ok) {
+        const requested = (c.req.query('filename') || '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 150);
+        const lastSegment = target.pathname.split('/').pop() || '';
+        let fallback = 'download';
+        try {
+          fallback = decodeURIComponent(lastSegment) || fallback;
+        } catch {
+          fallback = lastSegment || fallback;
+        }
+        const filename = requested || fallback;
+        const asciiName = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+        headers.set(
+          'content-disposition',
+          `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(filename)}`
+        );
+      }
+
       headers.set('Access-Control-Allow-Origin', '*');
-      headers.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+      headers.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges, Content-Disposition');
       headers.set('Cache-Control', 'no-store');
 
       return new Response(upstream.body, {

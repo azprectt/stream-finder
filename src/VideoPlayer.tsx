@@ -1,6 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import HLS from 'hls.js';
 import { MkvPlayer, isMkvStream } from './MkvPlayer';
+import {
+  DownloadCancelled,
+  downloadHls,
+  fileDownloadUrl,
+  guessExtension,
+  sanitizeFilename,
+  triggerBrowserDownload
+} from './download';
 
 interface VideoPlayerProps {
   url?: string;
@@ -124,6 +132,7 @@ const MAX_MEDIA_RECOVERIES = 2;
 export function VideoPlayer({
   url,
   title,
+  isLive = false,
   isIframe: isIframeFlag,
   isPPV = false
 }: VideoPlayerProps) {
@@ -149,6 +158,45 @@ export function VideoPlayer({
   const direct = playback?.direct ?? false;
   const hlsMode = playback?.hls ?? false;
   const contentType = playback?.contentType;
+
+  // Download: plain files go through the server proxy, HLS VOD is stitched together in the browser.
+  const [dlProgress, setDlProgress] = useState<{ done: number; total: number } | null>(null);
+  const [dlError, setDlError] = useState<string | null>(null);
+  const dlAbort = useRef<AbortController | null>(null);
+  const canDownload = !isLive && mode === 'video' && !!src && /^https?:\/\//i.test(src);
+
+  // Reset download state and cancel any running download when the stream changes or the player closes
+  useEffect(() => {
+    setDlError(null);
+    setDlProgress(null);
+    return () => dlAbort.current?.abort();
+  }, [url]);
+
+  const startDownload = async () => {
+    if (!src || dlProgress) return;
+    setDlError(null);
+    const baseName = sanitizeFilename(title || 'video');
+
+    if (!hlsMode) {
+      const filename = `${baseName}.${guessExtension(src, contentType)}`;
+      triggerBrowserDownload(fileDownloadUrl(src, filename), filename);
+      return;
+    }
+
+    const controller = new AbortController();
+    dlAbort.current = controller;
+    setDlProgress({ done: 0, total: 0 });
+    try {
+      await downloadHls(src, baseName, setDlProgress, controller.signal);
+    } catch (err) {
+      if (!(err instanceof DownloadCancelled)) {
+        setDlError(err instanceof Error ? err.message : 'Download failed.');
+      }
+    } finally {
+      dlAbort.current = null;
+      setDlProgress(null);
+    }
+  };
 
   // Ask the server what a Pengu URL serves before deciding between iframe and <video>
   useEffect(() => {
@@ -349,6 +397,29 @@ export function VideoPlayer({
         />
       )}
 
+      {/* Download button (direct files and HLS VOD; not live TV or iframe embeds) */}
+      {canDownload && (
+        <div style={downloadBar}>
+          {dlError && <span style={downloadNote} role="alert">{dlError}</span>}
+          {dlProgress ? (
+            <>
+              <span style={downloadNote}>
+                {dlProgress.total
+                  ? `Downloading ${Math.round((dlProgress.done / dlProgress.total) * 100)}%`
+                  : 'Preparing…'}
+              </span>
+              <button type="button" style={downloadButton} onClick={() => dlAbort.current?.abort()}>
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button type="button" style={downloadButton} onClick={startDownload} title="Download this stream">
+              ⬇ Download
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Playback error overlay (video/HLS only) */}
       {playback?.mode === 'video' && !isMkvStream(src, contentType) && error && (
         <div style={{ ...centered, position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)', flexDirection: 'column', gap: '12px', textAlign: 'center', padding: '16px' }}>
@@ -379,6 +450,36 @@ const centered: React.CSSProperties = {
   width: '100%',
   height: '100%',
   color: 'var(--muted)'
+};
+
+const downloadBar: React.CSSProperties = {
+  position: 'absolute',
+  top: '8px',
+  right: '8px',
+  zIndex: 2,
+  display: 'flex',
+  alignItems: 'center',
+  gap: '8px',
+  maxWidth: 'calc(100% - 16px)'
+};
+
+const downloadButton: React.CSSProperties = {
+  background: 'rgba(8,14,22,0.72)',
+  border: '1px solid rgba(255,255,255,0.28)',
+  color: 'white',
+  padding: '5px 10px',
+  borderRadius: '8px',
+  cursor: 'pointer',
+  fontSize: '0.78rem',
+  backdropFilter: 'blur(6px)'
+};
+
+const downloadNote: React.CSSProperties = {
+  background: 'rgba(8,14,22,0.72)',
+  color: 'white',
+  padding: '5px 8px',
+  borderRadius: '8px',
+  fontSize: '0.75rem'
 };
 
 const overlayButton: React.CSSProperties = {
