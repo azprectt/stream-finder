@@ -11,9 +11,8 @@
 
 import {
   ALL_FORMATS,
+  AudioSampleSink,
   BlobSource,
-  canDecodeAudio,
-  canDecodeVideo,
   canEncodeAudio,
   canEncodeVideo,
   Conversion,
@@ -21,9 +20,10 @@ import {
   Mp4OutputFormat,
   Output,
   StreamTarget,
-  UrlSource
+  UrlSource,
+  VideoSampleSink
 } from 'mediabunny';
-import type { AudioCodec, StreamTargetChunk, VideoCodec } from 'mediabunny';
+import type { StreamTargetChunk } from 'mediabunny';
 
 export interface DownloadProgress {
   done: number;
@@ -689,13 +689,46 @@ async function validatePreparedMp4(file: File, sourceHadAudio: boolean): Promise
     }
 
     const duration = await videoTrack.getDurationFromMetadata();
-    if (duration !== null && (!Number.isFinite(duration) || duration <= 0)) {
-      throw new ConversionUnavailable('the output video has an invalid duration');
+    const firstTimestamp = await videoTrack.getFirstTimestamp();
+    if (
+      duration === null ||
+      !Number.isFinite(duration) ||
+      duration <= firstTimestamp
+    ) {
+      throw new ConversionUnavailable('the output video has an invalid or missing duration');
+    }
+
+    // Reopen the file and actually decode frames from the beginning, middle,
+    // and near the end. Container/codec metadata alone cannot prove the stream
+    // contains valid decodable video samples.
+    const videoSink = new VideoSampleSink(videoTrack);
+    const sampleTimes = Array.from(new Set([
+      firstTimestamp,
+      firstTimestamp + (duration - firstTimestamp) * 0.5,
+      firstTimestamp + (duration - firstTimestamp) * 0.95
+    ]));
+
+    for (const timestamp of sampleTimes) {
+      const sample = await videoSink.getSample(timestamp);
+      if (!sample) {
+        throw new ConversionUnavailable('the completed MP4 could not decode video frames throughout the file');
+      }
+      sample.close();
     }
 
     const audioTrack = await verificationInput.getPrimaryAudioTrack();
-    if (sourceHadAudio && (!audioTrack || (await audioTrack.getCodec()) !== 'aac')) {
-      throw new ConversionUnavailable('the output does not contain the expected AAC audio track');
+    if (sourceHadAudio) {
+      if (!audioTrack || (await audioTrack.getCodec()) !== 'aac') {
+        throw new ConversionUnavailable('the output does not contain the expected AAC audio track');
+      }
+
+      const audioSink = new AudioSampleSink(audioTrack);
+      const audioTimestamp = await audioTrack.getFirstTimestamp();
+      const audioSample = await audioSink.getSample(audioTimestamp + 0.05);
+      if (!audioSample) {
+        throw new ConversionUnavailable('the completed MP4 does not contain decodable AAC audio');
+      }
+      audioSample.close();
     }
   } finally {
     verificationInput.dispose();
@@ -758,16 +791,13 @@ export async function downloadMkvAsMp4(
     }
 
     const sourceVideoCodec = await videoTrack.getCodec();
-    if (!sourceVideoCodec || !(await canDecodeVideo(sourceVideoCodec as VideoCodec))) {
-      throw new ConversionUnavailable('this browser cannot decode the source video codec');
+    if (!sourceVideoCodec || !(await videoTrack.canDecode())) {
+      throw new ConversionUnavailable('this browser cannot decode the source video codec or profile');
     }
 
     const sourceAudioTrack = await input.getPrimaryAudioTrack();
-    if (sourceAudioTrack) {
-      const sourceAudioCodec = await sourceAudioTrack.getCodec();
-      if (!sourceAudioCodec || !(await canDecodeAudio(sourceAudioCodec as AudioCodec))) {
-        throw new ConversionUnavailable('this browser cannot decode the source audio codec');
-      }
+    if (sourceAudioTrack && !(await sourceAudioTrack.canDecode())) {
+      throw new ConversionUnavailable('this browser cannot decode the source audio codec or profile');
     }
 
     const width = await videoTrack.getDisplayWidth();
