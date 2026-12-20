@@ -1,0 +1,366 @@
+/**
+ * Download helpers for the player.
+ *
+ * - Plain media files are saved through the same-origin /api/video proxy with
+ *   `download=1`, which makes the server answer with Content-Disposition: attachment.
+ * - HLS (.m3u8) VOD streams are downloaded in the browser: the playlist is fetched
+ *   through /api/hls (which rewrites every segment/key URL), the segments are fetched
+ *   in parallel, AES-128 segments are decrypted with WebCrypto, and the result is
+ *   written to disk in order. Live streams (no #EXT-X-ENDLIST) cannot be downloaded.
+ */
+
+export interface DownloadProgress {
+  done: number;
+  total: number;
+}
+
+export class DownloadCancelled extends Error {
+  constructor() {
+    super('Download cancelled');
+    this.name = 'DownloadCancelled';
+  }
+}
+
+const SEGMENT_CONCURRENCY = 6;
+const SEGMENT_RETRIES = 3;
+/** Without the File System Access API the whole file is held in memory; refuse past this. */
+const MAX_IN_MEMORY_BYTES = 1.5 * 1024 * 1024 * 1024;
+
+const toBase64Url = (value: string) =>
+  btoa(value).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+
+const hlsProxyUrl = (url: string) => `/api/hls?u=${toBase64Url(url)}`;
+
+/** Make a string safe to use as a file name. */
+export function sanitizeFilename(name: string, fallback = 'download'): string {
+  const cleaned = name
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+/, '')
+    .slice(0, 120)
+    .trim();
+  return cleaned || fallback;
+}
+
+const CONTENT_TYPE_EXT: Record<string, string> = {
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/x-matroska': 'mkv',
+  'application/x-matroska': 'mkv',
+  'video/quicktime': 'mov',
+  'video/x-msvideo': 'avi',
+  'video/mp2t': 'ts',
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/aac': 'aac',
+  'audio/ogg': 'ogg',
+  'audio/flac': 'flac',
+  'audio/wav': 'wav'
+};
+
+/** Pick a file extension from the URL, falling back to the content type, then mp4. */
+export function guessExtension(url: string, contentType?: string): string {
+  try {
+    const match = new URL(url, window.location.origin).pathname.match(/\.([a-z0-9]{2,4})$/i);
+    if (match && !/^m3u8?$/i.test(match[1])) return match[1].toLowerCase();
+  } catch {
+    /* ignore */
+  }
+  const ct = (contentType || '').split(';')[0].trim().toLowerCase();
+  return CONTENT_TYPE_EXT[ct] || 'mp4';
+}
+
+/** Same-origin URL that makes the browser save a plain media file. */
+export function fileDownloadUrl(url: string, filename: string): string {
+  return `/api/video?url=${encodeURIComponent(url)}&download=1&filename=${encodeURIComponent(filename)}`;
+}
+
+/** Start a browser download for a URL that answers with Content-Disposition: attachment. */
+export function triggerBrowserDownload(href: string, filename: string): void {
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+/* ------------------------------------------------------------------ */
+/* HLS                                                                  */
+/* ------------------------------------------------------------------ */
+
+interface Segment {
+  uri: string;
+  sequence: number;
+  key: KeyInfo | null;
+}
+
+interface KeyInfo {
+  uri: string;
+  iv: Uint8Array | null; // null = derive from the segment's media sequence number
+}
+
+interface MediaPlaylist {
+  segments: Segment[];
+  initUri: string | null;
+}
+
+const parseAttributes = (line: string): Record<string, string> => {
+  const attrs: Record<string, string> = {};
+  const body = line.slice(line.indexOf(':') + 1);
+  const re = /([A-Z0-9-]+)=("([^"]*)"|[^,]*)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body))) {
+    attrs[m[1]] = m[3] !== undefined ? m[3] : m[2];
+  }
+  return attrs;
+};
+
+const absolute = (value: string, base: string) => new URL(value, base).toString();
+
+const hexToBytes = (hex: string): Uint8Array => {
+  const clean = hex.replace(/^0x/i, '').padStart(32, '0');
+  const out = new Uint8Array(16);
+  for (let i = 0; i < 16; i += 1) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return out;
+};
+
+const sequenceToIv = (sequence: number): Uint8Array => {
+  const iv = new Uint8Array(16);
+  new DataView(iv.buffer).setUint32(12, sequence >>> 0, false);
+  return iv;
+};
+
+async function fetchText(url: string, signal: AbortSignal): Promise<string> {
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error(`Could not load playlist (${res.status}).`);
+  return res.text();
+}
+
+/** Parse a media playlist. Throws for live or unsupported streams. */
+function parseMediaPlaylist(text: string, baseUrl: string): MediaPlaylist {
+  if (!/#EXT-X-ENDLIST/.test(text)) {
+    throw new Error("Live streams can't be downloaded.");
+  }
+
+  const lines = text.split(/\r?\n/);
+  let mediaSequence = 0;
+  let key: KeyInfo | null = null;
+  let initUri: string | null = null;
+  const segments: Segment[] = [];
+
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+
+    if (line.startsWith('#EXT-X-MEDIA-SEQUENCE:')) {
+      mediaSequence = parseInt(line.split(':')[1], 10) || 0;
+    } else if (line.startsWith('#EXT-X-KEY:')) {
+      const attrs = parseAttributes(line);
+      const method = (attrs.METHOD || 'NONE').toUpperCase();
+      if (method === 'NONE') {
+        key = null;
+      } else if (method === 'AES-128') {
+        if (!attrs.URI) throw new Error('Encrypted stream is missing its key URL.');
+        key = {
+          uri: absolute(attrs.URI, baseUrl),
+          iv: attrs.IV ? hexToBytes(attrs.IV) : null
+        };
+      } else {
+        throw new Error('This stream uses DRM or an encryption type that cannot be downloaded.');
+      }
+    } else if (line.startsWith('#EXT-X-MAP:')) {
+      const attrs = parseAttributes(line);
+      if (attrs.BYTERANGE) throw new Error('This stream layout is not supported for download.');
+      if (attrs.URI) initUri = absolute(attrs.URI, baseUrl);
+    } else if (line.startsWith('#EXT-X-BYTERANGE:')) {
+      throw new Error('This stream layout is not supported for download.');
+    } else if (!line.startsWith('#')) {
+      segments.push({
+        uri: absolute(line, baseUrl),
+        sequence: mediaSequence + segments.length,
+        key
+      });
+    }
+  }
+
+  if (segments.length === 0) throw new Error('The playlist has no media segments.');
+  return { segments, initUri };
+}
+
+/** Load a playlist, following a master playlist to its highest-bandwidth variant. */
+async function loadMediaPlaylist(url: string, signal: AbortSignal): Promise<MediaPlaylist> {
+  let currentUrl = hlsProxyUrl(url);
+  let text = await fetchText(currentUrl, signal);
+
+  if (/#EXT-X-STREAM-INF/.test(text)) {
+    const lines = text.split(/\r?\n/).map(l => l.trim());
+    let best: { bandwidth: number; uri: string } | null = null;
+    for (let i = 0; i < lines.length; i += 1) {
+      if (!lines[i].startsWith('#EXT-X-STREAM-INF:')) continue;
+      const bandwidth = parseInt(parseAttributes(lines[i]).BANDWIDTH || '0', 10) || 0;
+      const uri = lines.slice(i + 1).find(l => l && !l.startsWith('#'));
+      if (uri && (!best || bandwidth > best.bandwidth)) best = { bandwidth, uri };
+    }
+    if (!best) throw new Error('No playable variant found in the playlist.');
+    currentUrl = absolute(best.uri, window.location.origin + '/');
+    text = await fetchText(currentUrl, signal);
+  }
+
+  return parseMediaPlaylist(text, window.location.origin + '/');
+}
+
+async function fetchBytes(url: string, signal: AbortSignal): Promise<Uint8Array> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < SEGMENT_RETRIES; attempt += 1) {
+    if (signal.aborted) throw new DownloadCancelled();
+    try {
+      const res = await fetch(url, { signal });
+      if (!res.ok) throw new Error(`Segment request failed (${res.status}).`);
+      return new Uint8Array(await res.arrayBuffer());
+    } catch (err) {
+      if (signal.aborted) throw new DownloadCancelled();
+      lastError = err;
+      await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Segment download failed.');
+}
+
+interface Sink {
+  write(chunk: Uint8Array): Promise<void>;
+  close(): Promise<void>;
+  abort(): Promise<void>;
+}
+
+/** Streams to disk when the File System Access API exists, otherwise buffers in memory. */
+async function openSink(filename: string, mime: string): Promise<Sink> {
+  const picker = (window as any).showSaveFilePicker as
+    | ((options: unknown) => Promise<any>)
+    | undefined;
+  // The save dialog needs a recent click. If fetching the playlist took too long the
+  // activation has expired, so fall back to buffering and a normal browser download.
+  const activation = (navigator as any).userActivation as { isActive: boolean } | undefined;
+  const canPrompt = !!picker && (!activation || activation.isActive);
+
+  if (picker && canPrompt) {
+    const ext = filename.includes('.') ? '.' + filename.split('.').pop() : '';
+    let handle: any;
+    try {
+      handle = await picker({
+        suggestedName: filename,
+        types: ext ? [{ description: 'Video', accept: { [mime]: [ext] } }] : undefined
+      });
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') throw new DownloadCancelled();
+      throw err;
+    }
+    const writable = await handle.createWritable();
+    return {
+      write: chunk => writable.write(chunk),
+      close: () => writable.close(),
+      abort: () => writable.abort().catch(() => undefined)
+    };
+  }
+
+  const parts: BlobPart[] = [];
+  let size = 0;
+  return {
+    async write(chunk) {
+      size += chunk.byteLength;
+      if (size > MAX_IN_MEMORY_BYTES) {
+        throw new Error('This file is too large to save in this browser. Try Chrome or Edge on a computer.');
+      }
+      parts.push(chunk as BlobPart);
+    },
+    async close() {
+      const blob = new Blob(parts, { type: mime });
+      const href = URL.createObjectURL(blob);
+      triggerBrowserDownload(href, filename);
+      setTimeout(() => URL.revokeObjectURL(href), 60_000);
+    },
+    async abort() {
+      parts.length = 0;
+    }
+  };
+}
+
+/**
+ * Download an HLS VOD stream into a single .ts (or .mp4 for fMP4 streams) file.
+ * Must be called directly from a user gesture so the save dialog is allowed to open.
+ */
+export async function downloadHls(
+  url: string,
+  baseName: string,
+  onProgress: (progress: DownloadProgress) => void,
+  signal: AbortSignal
+): Promise<void> {
+  // The playlist is parsed first so the file extension (.ts vs .mp4) is known before
+  // the save dialog opens.
+  const playlist = await loadMediaPlaylist(url, signal);
+  const isFmp4 = !!playlist.initUri;
+  const filename = `${sanitizeFilename(baseName)}.${isFmp4 ? 'mp4' : 'ts'}`;
+  const mime = isFmp4 ? 'video/mp4' : 'video/mp2t';
+
+  const sink = await openSink(filename, mime);
+  const total = playlist.segments.length;
+  let done = 0;
+  onProgress({ done, total });
+
+  const keyCache = new Map<string, Promise<CryptoKey>>();
+  const getKey = (uri: string) => {
+    let cached = keyCache.get(uri);
+    if (!cached) {
+      cached = fetchBytes(uri, signal).then(raw =>
+        crypto.subtle.importKey('raw', raw as BufferSource, { name: 'AES-CBC' }, false, ['decrypt'])
+      );
+      keyCache.set(uri, cached);
+    }
+    return cached;
+  };
+
+  const loadSegment = async (segment: Segment): Promise<Uint8Array> => {
+    const data = await fetchBytes(segment.uri, signal);
+    if (!segment.key) return data;
+    const key = await getKey(segment.key.uri);
+    const iv = segment.key.iv ?? sequenceToIv(segment.sequence);
+    const plain = await crypto.subtle.decrypt({ name: 'AES-CBC', iv: iv as BufferSource }, key, data as BufferSource);
+    return new Uint8Array(plain);
+  };
+
+  try {
+    if (playlist.initUri) {
+      await sink.write(await fetchBytes(playlist.initUri, signal));
+    }
+
+    // Fetch up to SEGMENT_CONCURRENCY segments ahead, but always write in order.
+    const inFlight = new Map<number, Promise<Uint8Array>>();
+    let nextToStart = 0;
+    const startMore = (nextToWrite: number) => {
+      while (nextToStart < total && nextToStart < nextToWrite + SEGMENT_CONCURRENCY) {
+        const index = nextToStart;
+        const promise = loadSegment(playlist.segments[index]);
+        promise.catch(() => undefined); // surfaced when awaited in order below
+        inFlight.set(index, promise);
+        nextToStart += 1;
+      }
+    };
+
+    for (let index = 0; index < total; index += 1) {
+      startMore(index);
+      const chunk = await inFlight.get(index)!;
+      inFlight.delete(index);
+      await sink.write(chunk);
+      done += 1;
+      onProgress({ done, total });
+    }
+
+    await sink.close();
+  } catch (err) {
+    await sink.abort();
+    if (signal.aborted) throw new DownloadCancelled();
+    throw err;
+  }
+}
