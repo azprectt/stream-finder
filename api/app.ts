@@ -746,6 +746,108 @@ const providerStreams = [
     return parsed;
   };
 
+  // Same-origin HLS proxy. Playlists are rewritten so every nested playlist,
+  // audio track, encryption key, and media segment is fetched through this endpoint.
+  // This avoids browser CORS failures from third-party segment CDNs.
+  app.get('/api/hls', async (c) => {
+    try {
+      const rawUrl = c.req.query('url');
+      const range = c.req.header('range');
+      if (!rawUrl) return c.json({ error: 'URL required' }, 400);
+      if (range && !/^bytes=\\d*-\\d*$/.test(range)) {
+        return c.json({ error: 'Only a single byte range is supported' }, 400);
+      }
+
+      let target = await assertPublicHttpUrl(rawUrl);
+      let upstream: Response | null = null;
+
+      for (let redirects = 0; redirects <= 5; redirects += 1) {
+        upstream = await fetch(target.toString(), {
+          method: 'GET',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(30000),
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; StreamFinder/1.0)',
+            'Accept': '*/*',
+            ...(range ? { Range: range } : {})
+          }
+        });
+
+        if (upstream.status < 300 || upstream.status >= 400) break;
+
+        const location = upstream.headers.get('location');
+        if (!location || redirects === 5) {
+          await upstream.body?.cancel();
+          return c.json({ error: 'The HLS resource redirected too many times' }, 502);
+        }
+
+        await upstream.body?.cancel();
+        target = await assertPublicHttpUrl(new URL(location, target).toString());
+      }
+
+      if (!upstream) return c.json({ error: 'HLS source did not respond' }, 502);
+
+      const upstreamType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const isPlaylist =
+        /(?:\\.m3u8?)(?:$)/i.test(target.pathname) ||
+        upstreamType.includes('mpegurl');
+
+      const headers = new Headers();
+      headers.set('Access-Control-Allow-Origin', '*');
+      headers.set('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+      headers.set('Cache-Control', 'no-store');
+
+      if (isPlaylist && upstream.ok) {
+        const playlist = await upstream.text();
+        const throughProxy = (value: string): string => {
+          try {
+            const resource = new URL(value, target);
+            if (resource.protocol !== 'http:' && resource.protocol !== 'https:') return value;
+            return `/api/hls?url=${encodeURIComponent(resource.toString())}`;
+          } catch {
+            return value;
+          }
+        };
+
+        const rewritten = playlist.split(/(\\r?\\n)/).map((line) => {
+          const trimmed = line.trim();
+          if (!trimmed) return line;
+
+          if (trimmed.startsWith('#')) {
+            // HLS tags such as EXT-X-KEY and EXT-X-MAP carry resource URLs in URI attributes.
+            return line.replace(/(\\bURI=)(["'])(.*?)\\2/gi, (_match, prefix, quote, uri) =>
+              `${prefix}${quote}${throughProxy(uri)}${quote}`
+            );
+          }
+
+          return line.replace(trimmed, throughProxy(trimmed));
+        }).join('');
+
+        headers.set('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+        return new Response(rewritten, { status: upstream.status, headers });
+      }
+
+      for (const name of [
+        'content-type',
+        'content-length',
+        'content-range',
+        'accept-ranges',
+        'etag',
+        'last-modified'
+      ]) {
+        const value = upstream.headers.get(name);
+        if (value) headers.set(name, value);
+      }
+      if (!headers.has('content-type')) headers.set('content-type', 'application/octet-stream');
+
+      return new Response(upstream.body, { status: upstream.status, headers });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'HLS proxy failed';
+      console.error('HLS proxy error:', message);
+      return c.json({ error: message }, 502);
+    }
+  });
+
   app.get('/api/video', async (c) => {
     try {
       const rawUrl = c.req.query('url');
