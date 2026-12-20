@@ -763,37 +763,47 @@ export async function downloadMkvAsMp4(
             if (offset >= length) return new Uint8Array(0).buffer;
             const end = Math.min(offset + Math.min(size, PROXY_CHUNK), length) - 1;
             let lastError: unknown;
+            const proxyUrl = `/api/video?url=${encodeURIComponent(src)}`;
+            const readUrls = [urlFor()];
+            // A CDN may pass the initial range probe but intermittently fail later
+            // ranges. Retry those reads through the same-origin proxy before failing.
+            if (!readUrls.includes(proxyUrl)) readUrls.push(proxyUrl);
+
             for (let attempt = 0; attempt < SEGMENT_RETRIES; attempt += 1) {
               if (signal.aborted) throw new DownloadCancelled();
-              try {
-                const res = await fetch(urlFor(), { signal, headers: { Range: `bytes=${offset}-${end}` } });
-                if (res.status !== 206) throw new Error(`Range request failed (${res.status}).`);
 
-                // Do not feed a CDN's partial, shifted, or incorrectly cached response
-                // into libav. A few sources return 206 even when the requested range is
-                // not the range described by their headers.
-                const range = parseContentRange(res.headers.get('content-range'));
-                const expectedBytes = end - offset + 1;
-                if (
-                  !range ||
-                  range.start !== offset ||
-                  range.end !== end ||
-                  range.total !== length
-                ) {
-                  throw new Error('The source returned an invalid byte range.');
-                }
+              for (const readUrl of readUrls) {
+                try {
+                  const res = await fetch(readUrl, { signal, headers: { Range: `bytes=${offset}-${end}` } });
+                  if (res.status !== 206) throw new Error(`Range request failed (${res.status}).`);
 
-                const buf = await res.arrayBuffer();
-                if (buf.byteLength !== expectedBytes) {
-                  throw new Error('The source returned an incomplete byte range.');
+                  // Do not feed a CDN's partial, shifted, or incorrectly cached response
+                  // into libav. A few sources return 206 even when the requested range is
+                  // not the range described by their headers.
+                  const range = parseContentRange(res.headers.get('content-range'));
+                  const expectedBytes = end - offset + 1;
+                  if (
+                    !range ||
+                    range.start !== offset ||
+                    range.end !== end ||
+                    range.total !== length
+                  ) {
+                    throw new Error('The source returned an invalid byte range.');
+                  }
+
+                  const buf = await res.arrayBuffer();
+                  if (buf.byteLength !== expectedBytes) {
+                    throw new Error('The source returned an incomplete byte range.');
+                  }
+                  furthest = Math.max(furthest, offset + buf.byteLength);
+                  return buf;
+                } catch (err) {
+                  if (signal.aborted) throw new DownloadCancelled();
+                  lastError = err;
                 }
-                furthest = Math.max(furthest, offset + buf.byteLength);
-                return buf;
-              } catch (err) {
-                if (signal.aborted) throw new DownloadCancelled();
-                lastError = err;
-                await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
               }
+
+              await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
             }
             throw lastError instanceof Error ? lastError : new Error('Read failed.');
           }
