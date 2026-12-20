@@ -597,7 +597,11 @@ async function findRangeSource(
       await res.body?.cancel();
       if (res.status !== 206) continue;
       const range = parseContentRange(res.headers.get('content-range'));
-      if (range && range.total && range.total > 0) return { urlFor, length: range.total };
+      // Only accept a genuine response for the exact probe range. Some CDNs return
+      // 206 with a missing or inconsistent Content-Range header.
+      if (range && range.start === 0 && range.end === 1 && range.total && range.total > 1) {
+        return { urlFor, length: range.total };
+      }
     } catch {
       if (signal.aborted) throw new DownloadCancelled();
     }
@@ -654,6 +658,12 @@ const childBoxes = (view: DataView, parent: BoxInfo, type: string): BoxInfo[] =>
  * start 10 s in. This subtracts the same amount from every fragment's decode time (tfdt), based on
  * the first fragment, so the saved MP4 starts at 0 with audio and video still in sync.
  */
+function hasTopLevelMp4Box(data: Uint8Array, type: string): boolean {
+  if (!data.byteLength) return false;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  return Array.from(readBoxes(view, 0, data.byteLength)).some(box => box.type === type);
+}
+
 function makeTimestampNormalizer(init: Uint8Array): (fragment: Uint8Array) => void {
   const timescales = new Map<number, number>();
   const initView = new DataView(init.buffer, init.byteOffset, init.byteLength);
@@ -758,7 +768,25 @@ export async function downloadMkvAsMp4(
               try {
                 const res = await fetch(urlFor(), { signal, headers: { Range: `bytes=${offset}-${end}` } });
                 if (res.status !== 206) throw new Error(`Range request failed (${res.status}).`);
+
+                // Do not feed a CDN's partial, shifted, or incorrectly cached response
+                // into libav. A few sources return 206 even when the requested range is
+                // not the range described by their headers.
+                const range = parseContentRange(res.headers.get('content-range'));
+                const expectedBytes = end - offset + 1;
+                if (
+                  !range ||
+                  range.start !== offset ||
+                  range.end !== end ||
+                  range.total !== length
+                ) {
+                  throw new Error('The source returned an invalid byte range.');
+                }
+
                 const buf = await res.arrayBuffer();
+                if (buf.byteLength !== expectedBytes) {
+                  throw new Error('The source returned an incomplete byte range.');
+                }
                 furthest = Math.max(furthest, offset + buf.byteLength);
                 return buf;
               } catch (err) {
@@ -779,8 +807,17 @@ export async function downloadMkvAsMp4(
       throw new ConversionUnavailable(err instanceof Error ? err.message : 'the converter failed to start');
     }
 
-    const normalize = makeTimestampNormalizer(new Uint8Array(header.data));
-    await sink.write(new Uint8Array(header.data));
+    const headerBytes = new Uint8Array(header.data);
+    // A converter can initialize successfully yet still emit a broken or empty MP4
+    // header for an input it cannot remux. Never save that output with an .mp4 suffix.
+    if (!hasTopLevelMp4Box(headerBytes, 'ftyp') || !hasTopLevelMp4Box(headerBytes, 'moov')) {
+      throw new ConversionUnavailable('the converter did not produce a valid MP4 header');
+    }
+
+    const normalize = makeTimestampNormalizer(headerBytes);
+    let sawMediaFragment = false;
+    let sawMediaData = false;
+    await sink.write(headerBytes);
     written = true;
     onProgress({ done: 0, total: length });
 
@@ -790,11 +827,20 @@ export async function downloadMkvAsMp4(
       if (signal.aborted || chunk.cancelled) throw new DownloadCancelled();
       if (chunk.data.byteLength) {
         const bytes = new Uint8Array(chunk.data);
+        sawMediaFragment ||= hasTopLevelMp4Box(bytes, 'moof');
+        sawMediaData ||= hasTopLevelMp4Box(bytes, 'mdat');
         normalize(bytes);
         await sink.write(bytes);
       }
       onProgress({ done: Math.min(furthest, length), total: length });
       if (chunk.finished) break;
+    }
+
+    // A valid fragmented MP4 needs both fragment metadata and media payload.
+    // This catches premature EOF and remuxer failures that previously produced
+    // a file named .mp4 even though it could not be played.
+    if (!sawMediaFragment || !sawMediaData) {
+      throw new Error('Conversion ended before a complete MP4 video stream was produced. Try another source.');
     }
 
     await sink.close();
