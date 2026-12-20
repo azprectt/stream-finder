@@ -22,7 +22,7 @@ export class DownloadCancelled extends Error {
 }
 
 const SEGMENT_CONCURRENCY = 6;
-const SEGMENT_RETRIES = 3;
+const SEGMENT_RETRIES = 4;
 /** Without the File System Access API the whole file is held in memory; refuse past this. */
 const MAX_IN_MEMORY_BYTES = 1.5 * 1024 * 1024 * 1024;
 
@@ -191,25 +191,75 @@ function parseMediaPlaylist(text: string, baseUrl: string): MediaPlaylist {
 }
 
 /** Load a playlist, following a master playlist to its highest-bandwidth variant. */
-async function loadMediaPlaylist(url: string, signal: AbortSignal): Promise<MediaPlaylist> {
+async function loadMediaPlaylist(
+  url: string,
+  signal: AbortSignal
+): Promise<MediaPlaylist & { separateAudio: boolean }> {
   let currentUrl = hlsProxyUrl(url);
   let text = await fetchText(currentUrl, signal);
+  let separateAudio = false;
 
   if (/#EXT-X-STREAM-INF/.test(text)) {
     const lines = text.split(/\r?\n/).map(l => l.trim());
-    let best: { bandwidth: number; uri: string } | null = null;
+    let best: { bandwidth: number; uri: string; audio?: string } | null = null;
     for (let i = 0; i < lines.length; i += 1) {
       if (!lines[i].startsWith('#EXT-X-STREAM-INF:')) continue;
-      const bandwidth = parseInt(parseAttributes(lines[i]).BANDWIDTH || '0', 10) || 0;
+      const attrs = parseAttributes(lines[i]);
+      const bandwidth = parseInt(attrs.BANDWIDTH || '0', 10) || 0;
       const uri = lines.slice(i + 1).find(l => l && !l.startsWith('#'));
-      if (uri && (!best || bandwidth > best.bandwidth)) best = { bandwidth, uri };
+      if (uri && (!best || bandwidth > best.bandwidth)) best = { bandwidth, uri, audio: attrs.AUDIO };
     }
     if (!best) throw new Error('No playable variant found in the playlist.');
+    if (best.audio) {
+      separateAudio = lines.some(l => {
+        if (!l.startsWith('#EXT-X-MEDIA:')) return false;
+        const a = parseAttributes(l);
+        return a.TYPE === 'AUDIO' && a['GROUP-ID'] === best!.audio && !!a.URI;
+      });
+    }
     currentUrl = absolute(best.uri, window.location.origin + '/');
     text = await fetchText(currentUrl, signal);
   }
 
-  return parseMediaPlaylist(text, window.location.origin + '/');
+  return { ...parseMediaPlaylist(text, window.location.origin + '/'), separateAudio };
+}
+
+/** Proxied responses must stay under the ~6 MB serverless payload limit, so big bodies come in pieces. */
+const PROXY_CHUNK = 3 * 1024 * 1024;
+
+const parseContentRange = (value: string | null): { start: number; end: number; total: number | null } | null => {
+  const m = /^bytes (\d+)-(\d+)\/(\d+|\*)$/i.exec((value || '').trim());
+  if (!m) return null;
+  return { start: Number(m[1]), end: Number(m[2]), total: m[3] === '*' ? null : Number(m[3]) };
+};
+
+async function fetchRangedBytes(url: string, signal: AbortSignal): Promise<Uint8Array> {
+  const first = await fetch(url, { signal, headers: { Range: `bytes=0-${PROXY_CHUNK - 1}` } });
+  if (first.status === 200) return new Uint8Array(await first.arrayBuffer()); // range ignored: whole body
+  if (first.status !== 206) throw new Error(`Request failed (${first.status}).`);
+
+  const firstData = new Uint8Array(await first.arrayBuffer());
+  const range = parseContentRange(first.headers.get('content-range'));
+  if (!range || range.total === null || range.total <= firstData.byteLength) return firstData;
+
+  const parts: Uint8Array[] = [firstData];
+  let offset = firstData.byteLength;
+  while (offset < range.total) {
+    const end = Math.min(offset + PROXY_CHUNK, range.total) - 1;
+    const res = await fetch(url, { signal, headers: { Range: `bytes=${offset}-${end}` } });
+    if (res.status !== 206) throw new Error(`Request failed (${res.status}).`);
+    const data = new Uint8Array(await res.arrayBuffer());
+    if (!data.byteLength) throw new Error('Empty response from the stream source.');
+    parts.push(data);
+    offset += data.byteLength;
+  }
+  const out = new Uint8Array(offset);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.byteLength;
+  }
+  return out;
 }
 
 async function fetchBytes(url: string, signal: AbortSignal): Promise<Uint8Array> {
@@ -217,13 +267,16 @@ async function fetchBytes(url: string, signal: AbortSignal): Promise<Uint8Array>
   for (let attempt = 0; attempt < SEGMENT_RETRIES; attempt += 1) {
     if (signal.aborted) throw new DownloadCancelled();
     try {
+      // Even attempts use ranges (safe for large segments); odd attempts try a plain request
+      // in case an upstream mishandles Range.
+      if (attempt % 2 === 0) return await fetchRangedBytes(url, signal);
       const res = await fetch(url, { signal });
-      if (!res.ok) throw new Error(`Segment request failed (${res.status}).`);
+      if (!res.ok) throw new Error(`Request failed (${res.status}).`);
       return new Uint8Array(await res.arrayBuffer());
     } catch (err) {
       if (signal.aborted) throw new DownloadCancelled();
       lastError = err;
-      await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)));
+      await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
     }
   }
   throw lastError instanceof Error ? lastError : new Error('Segment download failed.');
@@ -249,10 +302,16 @@ async function openSink(filename: string, mime: string): Promise<Sink> {
     const ext = filename.includes('.') ? '.' + filename.split('.').pop() : '';
     let handle: any;
     try {
-      handle = await picker({
-        suggestedName: filename,
-        types: ext ? [{ description: 'Video', accept: { [mime]: [ext] } }] : undefined
-      });
+      try {
+        handle = await picker({
+          suggestedName: filename,
+          types: ext ? [{ description: 'Video', accept: { [mime]: [ext] } }] : undefined
+        });
+      } catch (err) {
+        // An unusual MIME type or extension makes the picker throw a TypeError; retry without filters.
+        if ((err as { name?: string })?.name !== 'TypeError') throw err;
+        handle = await picker({ suggestedName: filename });
+      }
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') throw new DownloadCancelled();
       throw err;
@@ -296,7 +355,7 @@ export async function downloadHls(
   baseName: string,
   onProgress: (progress: DownloadProgress) => void,
   signal: AbortSignal
-): Promise<void> {
+): Promise<string | null> {
   // The playlist is parsed first so the file extension (.ts vs .mp4) is known before
   // the save dialog opens.
   const playlist = await loadMediaPlaylist(url, signal);
@@ -358,6 +417,142 @@ export async function downloadHls(
     }
 
     await sink.close();
+    return playlist.separateAudio
+      ? 'Saved, but this stream keeps its audio in a separate track that could not be included.'
+      : null;
+  } catch (err) {
+    await sink.abort();
+    if (signal.aborted) throw new DownloadCancelled();
+    throw err;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Plain files (mp4, mkv, ...)                                          */
+/* ------------------------------------------------------------------ */
+
+const DIRECT_CHUNK = 8 * 1024 * 1024;
+const FILE_CONCURRENCY = 3;
+
+interface FileSource {
+  chunk: number;
+  urlFor: () => string;
+}
+
+/** Returns the first chunk plus the file's total size, or null if this route can't do ranged reads. */
+async function probeSource(
+  source: FileSource,
+  signal: AbortSignal
+): Promise<{ first: Uint8Array; total: number; contentType: string } | null> {
+  try {
+    const res = await fetch(source.urlFor(), {
+      signal,
+      headers: { Range: `bytes=0-${source.chunk - 1}` }
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (res.status === 206) {
+      const range = parseContentRange(res.headers.get('content-range'));
+      if (!range || range.total === null) return null;
+      return { first: new Uint8Array(await res.arrayBuffer()), total: range.total, contentType };
+    }
+    if (res.status === 200) {
+      // Server ignored Range. Only usable if the whole file is tiny.
+      const length = Number(res.headers.get('content-length') || 0);
+      if (length > 0 && length <= source.chunk) {
+        const first = new Uint8Array(await res.arrayBuffer());
+        return { first, total: first.byteLength, contentType };
+      }
+      await res.body?.cancel();
+    }
+    return null;
+  } catch (err) {
+    if (signal.aborted) throw new DownloadCancelled();
+    return null;
+  }
+}
+
+async function fetchChunk(source: FileSource, start: number, end: number, signal: AbortSignal): Promise<Uint8Array> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < SEGMENT_RETRIES; attempt += 1) {
+    if (signal.aborted) throw new DownloadCancelled();
+    try {
+      const res = await fetch(source.urlFor(), { signal, headers: { Range: `bytes=${start}-${end}` } });
+      if (res.status !== 206) throw new Error(`Request failed (${res.status}).`);
+      const data = new Uint8Array(await res.arrayBuffer());
+      if (data.byteLength !== end - start + 1) throw new Error('Incomplete chunk received.');
+      return data;
+    } catch (err) {
+      if (signal.aborted) throw new DownloadCancelled();
+      lastError = err;
+      await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Download failed.');
+}
+
+/**
+ * Download a plain media file in ranged pieces. Tries the file host directly (fast, no server
+ * cost) and falls back to the same-origin /api/video proxy. Each proxied piece is small enough
+ * for serverless response limits. Resolves to false when neither route supports ranged reads,
+ * so the caller can fall back to a plain browser download.
+ */
+export async function downloadFile(
+  src: string,
+  baseName: string,
+  contentTypeHint: string | undefined,
+  onProgress: (progress: DownloadProgress) => void,
+  signal: AbortSignal
+): Promise<boolean> {
+  const sources: FileSource[] = [];
+  if (/^https:\/\//i.test(src)) sources.push({ chunk: DIRECT_CHUNK, urlFor: () => src });
+  sources.push({ chunk: PROXY_CHUNK, urlFor: () => `/api/video?url=${encodeURIComponent(src)}` });
+
+  let chosen: FileSource | null = null;
+  let probe: Awaited<ReturnType<typeof probeSource>> = null;
+  for (const candidate of sources) {
+    probe = await probeSource(candidate, signal);
+    if (probe) {
+      chosen = candidate;
+      break;
+    }
+  }
+  if (!chosen || !probe) return false;
+
+  const { first, total, contentType } = probe;
+  const filename = `${sanitizeFilename(baseName)}.${guessExtension(src, contentType || contentTypeHint)}`;
+  const mime = (contentType || contentTypeHint || 'video/mp4').split(';')[0].trim() || 'video/mp4';
+  const sink = await openSink(filename, mime);
+
+  try {
+    let written = first.byteLength;
+    await sink.write(first);
+    onProgress({ done: written, total });
+
+    const chunkSize = chosen.chunk;
+    const starts: number[] = [];
+    for (let at = written; at < total; at += chunkSize) starts.push(at);
+
+    const inFlight = new Map<number, Promise<Uint8Array>>();
+    let nextToStart = 0;
+    for (let i = 0; i < starts.length; i += 1) {
+      while (nextToStart < starts.length && nextToStart < i + FILE_CONCURRENCY) {
+        const idx = nextToStart;
+        const start = starts[idx];
+        const end = Math.min(start + chunkSize, total) - 1;
+        const promise = fetchChunk(chosen, start, end, signal);
+        promise.catch(() => undefined);
+        inFlight.set(idx, promise);
+        nextToStart += 1;
+      }
+      const data = await inFlight.get(i)!;
+      inFlight.delete(i);
+      await sink.write(data);
+      written += data.byteLength;
+      onProgress({ done: written, total });
+    }
+
+    await sink.close();
+    return true;
   } catch (err) {
     await sink.abort();
     if (signal.aborted) throw new DownloadCancelled();

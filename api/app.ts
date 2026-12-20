@@ -869,16 +869,24 @@ const providerStreams = [
       let upstream: Response | null = null;
 
       for (let redirects = 0; redirects <= 5; redirects += 1) {
-        upstream = await fetch(target.toString(), {
-          method: 'GET',
-          redirect: 'manual',
-          signal: AbortSignal.timeout(30000),
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (compatible; StreamFinder/1.0)',
-            'Accept': '*/*',
-            ...(range ? { Range: range } : {})
-          }
-        });
+        // The 30s limit only covers waiting for response headers. A timeout signal would
+        // also abort the body mid-stream, which cut off every long download.
+        const headerTimeout = new AbortController();
+        const headerTimer = setTimeout(() => headerTimeout.abort(), 30000);
+        try {
+          upstream = await fetch(target.toString(), {
+            method: 'GET',
+            redirect: 'manual',
+            signal: headerTimeout.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (compatible; StreamFinder/1.0)',
+              'Accept': '*/*',
+              ...(range ? { Range: range } : {})
+            }
+          });
+        } finally {
+          clearTimeout(headerTimer);
+        }
 
         if (upstream.status < 300 || upstream.status >= 400) break;
 

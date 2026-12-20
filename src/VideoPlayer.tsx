@@ -3,6 +3,7 @@ import HLS from 'hls.js';
 import { MkvPlayer, isMkvStream } from './MkvPlayer';
 import {
   DownloadCancelled,
+  downloadFile,
   downloadHls,
   fileDownloadUrl,
   guessExtension,
@@ -159,38 +160,49 @@ export function VideoPlayer({
   const hlsMode = playback?.hls ?? false;
   const contentType = playback?.contentType;
 
-  // Download: plain files go through the server proxy, HLS VOD is stitched together in the browser.
+  // Download: HLS VOD is stitched together in the browser; plain files are fetched in ranged pieces.
   const [dlProgress, setDlProgress] = useState<{ done: number; total: number } | null>(null);
-  const [dlError, setDlError] = useState<string | null>(null);
+  const [dlMessage, setDlMessage] = useState<string | null>(null);
   const dlAbort = useRef<AbortController | null>(null);
+  const isEmbed = mode === 'iframe';
   const canDownload = !isLive && mode === 'video' && !!src && /^https?:\/\//i.test(src);
 
   // Reset download state and cancel any running download when the stream changes or the player closes
   useEffect(() => {
-    setDlError(null);
+    setDlMessage(null);
     setDlProgress(null);
     return () => dlAbort.current?.abort();
   }, [url]);
 
   const startDownload = async () => {
-    if (!src || dlProgress) return;
-    setDlError(null);
-    const baseName = sanitizeFilename(title || 'video');
+    if (dlProgress) return;
+    setDlMessage(null);
 
-    if (!hlsMode) {
-      const filename = `${baseName}.${guessExtension(src, contentType)}`;
-      triggerBrowserDownload(fileDownloadUrl(src, filename), filename);
+    if (isEmbed || !src) {
+      setDlMessage("This source is an embedded player, so it can't be downloaded. Pick a source with a direct video link.");
       return;
     }
 
+    const baseName = sanitizeFilename(title || 'video');
     const controller = new AbortController();
     dlAbort.current = controller;
     setDlProgress({ done: 0, total: 0 });
     try {
-      await downloadHls(src, baseName, setDlProgress, controller.signal);
+      if (hlsMode) {
+        const warning = await downloadHls(src, baseName, setDlProgress, controller.signal);
+        if (warning) setDlMessage(warning);
+      } else {
+        const ok = await downloadFile(src, baseName, contentType, setDlProgress, controller.signal);
+        if (!ok) {
+          // Neither the file host nor the proxy supports ranged reads: let the browser try a plain download.
+          const filename = `${baseName}.${guessExtension(src, contentType)}`;
+          triggerBrowserDownload(fileDownloadUrl(src, filename), filename);
+          setDlMessage('Your browser is saving this file directly. Check your downloads.');
+        }
+      }
     } catch (err) {
       if (!(err instanceof DownloadCancelled)) {
-        setDlError(err instanceof Error ? err.message : 'Download failed.');
+        setDlMessage(err instanceof Error ? err.message : 'Download failed.');
       }
     } finally {
       dlAbort.current = null;
@@ -397,10 +409,14 @@ export function VideoPlayer({
         />
       )}
 
-      {/* Download button (direct files and HLS VOD; not live TV or iframe embeds) */}
-      {canDownload && (
-        <div style={downloadBar}>
-          {dlError && <span style={downloadNote} role="alert">{dlError}</span>}
+      {/* Download button: direct files and HLS VOD. Embedded players get an explanation instead. */}
+      {(canDownload || (isEmbed && !!url && !isLive)) && (
+        <div style={isEmbed ? { ...downloadBar, top: 'auto', right: 'auto', bottom: '8px', left: '8px' } : downloadBar}>
+          {dlMessage && (
+            <span style={downloadNote} role="status">
+              {dlMessage}
+            </span>
+          )}
           {dlProgress ? (
             <>
               <span style={downloadNote}>
@@ -413,7 +429,12 @@ export function VideoPlayer({
               </button>
             </>
           ) : (
-            <button type="button" style={downloadButton} onClick={startDownload} title="Download this stream">
+            <button
+              type="button"
+              style={isEmbed ? { ...downloadButton, opacity: 0.7 } : downloadButton}
+              onClick={startDownload}
+              title={isEmbed ? "Embedded players can't be downloaded" : 'Download this stream'}
+            >
               ⬇ Download
             </button>
           )}
