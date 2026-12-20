@@ -480,57 +480,6 @@ export function VideoPlayer({
         />
       )}
 
-      {/* Download button: direct files and HLS VOD. Embedded players get an explanation instead. */}
-      {(canDownload || (isEmbed && !!url && !isLive)) && (
-        <div style={isEmbed ? { ...downloadBar, top: 'auto', right: 'auto', bottom: '8px', left: '8px' } : downloadBar}>
-          {dlMessage && (
-            <span style={downloadNote} role="status">
-              {dlMessage}
-            </span>
-          )}
-          {dlProgress ? (
-            <>
-              <span style={downloadNote}>
-                {dlProgress.message
-                  ? dlProgress.total
-                    ? `${dlProgress.message} ${Math.round((dlProgress.done / dlProgress.total) * 100)}%`
-                    : dlProgress.message
-                  : dlProgress.total
-                    ? `${dlVerb} ${Math.round((dlProgress.done / dlProgress.total) * 100)}%`
-                    : 'Preparing…'}
-              </span>
-              <button type="button" style={downloadButton} onClick={() => dlAbort.current?.abort()}>
-                Cancel
-              </button>
-            </>
-          ) : preparedMp4 ? (
-            <button
-              type="button"
-              style={downloadButton}
-              onClick={saveConvertedMp4}
-              title="Save the completed and verified H.264/AAC MP4"
-            >
-              ⬇ Save MP4
-            </button>
-          ) : (
-            <button
-              type="button"
-              style={isEmbed ? { ...downloadButton, opacity: 0.7 } : downloadButton}
-              onClick={startDownload}
-              title={
-                isEmbed
-                  ? "Embedded players can't be downloaded"
-                  : willConvert
-                    ? 'Convert this MKV to H.264/AAC MP4, then save it'
-                    : 'Download this stream'
-              }
-            >
-              ⬇ Download{willConvert ? ' (MP4)' : ''}
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Playback error overlay (video/HLS only) */}
       {playback?.mode === 'video' && !isMkvStream(src, contentType) && error && (
         <div style={{ ...centered, position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.85)', flexDirection: 'column', gap: '12px', textAlign: 'center', padding: '16px' }}>
@@ -542,11 +491,6 @@ export function VideoPlayer({
             >
               Retry
             </button>
-            {/^https?:\/\//i.test(playback.src) && (
-              <a href={playback.src} target="_blank" rel="noopener noreferrer" style={{ ...overlayButton, textDecoration: 'none' }}>
-                Open / download
-              </a>
-            )}
           </div>
         </div>
       )}
