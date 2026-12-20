@@ -877,7 +877,14 @@ export async function downloadMkvAsMp4(
 
     // This promise resolves only after encoding and MP4 finalization are complete.
     // A progress callback of 1 is not treated as completion.
-    await conversion.execute();
+    try {
+      await conversion.execute();
+    } catch (err) {
+      if (signal.aborted) throw new DownloadCancelled();
+      throw new ConversionUnavailable(
+        err instanceof Error ? `transcoding failed: ${err.message}` : 'transcoding failed'
+      );
+    }
 
     if (signal.aborted) throw new DownloadCancelled();
 
@@ -885,7 +892,14 @@ export async function downloadMkvAsMp4(
     const filename = `${sanitizeFilename(baseName)}.mp4`;
     const verifiedFile = new File([rawFile], filename, { type: 'video/mp4' });
 
-    await validatePreparedMp4(verifiedFile, !!sourceAudioTrack);
+    try {
+      await validatePreparedMp4(verifiedFile, !!sourceAudioTrack);
+    } catch (err) {
+      if (err instanceof ConversionUnavailable) throw err;
+      throw new ConversionUnavailable(
+        err instanceof Error ? `output validation failed: ${err.message}` : 'output validation failed'
+      );
+    }
 
     if (signal.aborted) throw new DownloadCancelled();
 
@@ -903,7 +917,10 @@ export async function downloadMkvAsMp4(
     if (signal.aborted || err instanceof DownloadCancelled) {
       throw new DownloadCancelled();
     }
-    throw err;
+    if (err instanceof ConversionUnavailable) throw err;
+    throw new ConversionUnavailable(
+      err instanceof Error ? err.message : 'the browser could not complete this conversion'
+    );
   } finally {
     signal.removeEventListener('abort', onAbort);
     input?.dispose();
