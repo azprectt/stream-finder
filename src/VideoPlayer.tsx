@@ -195,7 +195,7 @@ export function VideoPlayer({
   }, [url]);
 
   const startDownload = async () => {
-    if (dlProgress || preparedMp4Ref.current) return;
+    if (dlProgress || dlAbort.current || preparedMp4Ref.current) return;
     setDlMessage(null);
 
     if (isEmbed || !src) {
@@ -254,7 +254,7 @@ export function VideoPlayer({
 
   const saveConvertedMp4 = async () => {
     const prepared = preparedMp4Ref.current;
-    if (!prepared || dlProgress) return;
+    if (!prepared || dlProgress || dlAbort.current) return;
 
     const controller = new AbortController();
     dlAbort.current = controller;
