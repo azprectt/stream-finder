@@ -26,7 +26,7 @@ export const handler = async (event: any) => {
     const contentType = (response.headers.get('content-type') || '').toLowerCase();
     const isTextual =
       contentType.startsWith('text/') ||
-      /(?:\\bjson\\b|javascript|xml|mpegurl|x-www-form-urlencoded)/i.test(contentType);
+      /(?:json|javascript|xml|mpegurl|x-www-form-urlencoded)/i.test(contentType);
     const isBinary = !isTextual;
     const responseBody = isBinary
       ? Buffer.from(await response.arrayBuffer()).toString('base64')
