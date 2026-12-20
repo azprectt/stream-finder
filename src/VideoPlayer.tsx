@@ -47,9 +47,9 @@ const isHlsContentType = (contentType?: string) =>
 
 const isHlsPath = (value: string) => {
   try {
-    return /\\.(?:m3u8?|m3u)(?:$)/i.test(new URL(value, window.location.origin).pathname);
+    return /\.(?:m3u8?|m3u)(?:$)/i.test(new URL(value, window.location.origin).pathname);
   } catch {
-    return /\\.(?:m3u8?|m3u)(?:[?#]|$)/i.test(value);
+    return /\.(?:m3u8?|m3u)(?:[?#]|$)/i.test(value);
   }
 };
 const PENGU_HOST = /^https?:\/\/([^/?#]*\.)?pengu\.uk(?:[/:?#]|$)/i;
@@ -58,7 +58,7 @@ const PENGU_HOST = /^https?:\/\/([^/?#]*\.)?pengu\.uk(?:[/:?#]|$)/i;
 const hlsProxyUrl = (url: string) =>
   `/api/hls?u=${btoa(url).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')}`;
 
-export const isHlsUrl = (url: string) => /\.m3u8(?:[?#]|$)/i.test(url);
+export const isHlsUrl = (url: string) => isHlsPath(url);
 
 /**
  * First guess at how to play a URL. Based only on the URL and the explicit isIframe flag.
