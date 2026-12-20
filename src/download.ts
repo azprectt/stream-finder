@@ -472,7 +472,7 @@ const CONVERSION_PROXY_RANGE_CONCURRENCY = 2;
 async function fetchProxyRangeChunks(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const request = new Request(input, init);
   const rangeHeader = request.headers.get('range');
-  const match = /^bytes=(\\d+)-(\\d+)$/i.exec(rangeHeader || '');
+  const match = /^bytes=(\d+)-(\d+)$/i.exec(rangeHeader || '');
 
   if (!match) return fetch(request);
 
