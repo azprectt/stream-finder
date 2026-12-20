@@ -763,8 +763,10 @@ const providerStreams = [
 
       let target = await assertPublicHttpUrl(rawUrl);
       let upstream: Response | null = null;
+      const visitedRedirects = new Set<string>([target.toString()]);
+      const maxRedirects = 10;
 
-      for (let redirects = 0; redirects <= 5; redirects += 1) {
+      for (let redirects = 0; ; redirects += 1) {
         upstream = await fetch(target.toString(), {
           method: 'GET',
           redirect: 'manual',
@@ -779,13 +781,24 @@ const providerStreams = [
         if (upstream.status < 300 || upstream.status >= 400) break;
 
         const location = upstream.headers.get('location');
-        if (!location || redirects === 5) {
+        if (!location) {
           await upstream.body?.cancel();
-          return c.json({ error: 'The HLS resource redirected too many times' }, 502);
+          return c.json({ error: 'The HLS source returned a redirect without a Location header' }, 502);
+        }
+        if (redirects >= maxRedirects) {
+          await upstream.body?.cancel();
+          return c.json({ error: `The HLS resource exceeded the ${maxRedirects}-redirect limit` }, 502);
         }
 
         await upstream.body?.cancel();
-        target = await assertPublicHttpUrl(new URL(location, target).toString());
+        const nextTarget = await assertPublicHttpUrl(new URL(location, target).toString());
+        const nextUrl = nextTarget.toString();
+        if (visitedRedirects.has(nextUrl)) {
+          return c.json({ error: 'The HLS source entered a redirect loop' }, 502);
+        }
+
+        visitedRedirects.add(nextUrl);
+        target = nextTarget;
       }
 
       if (!upstream) return c.json({ error: 'HLS source did not respond' }, 502);
