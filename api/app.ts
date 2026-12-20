@@ -754,7 +754,7 @@ const providerStreams = [
       const rawUrl = c.req.query('url');
       const range = c.req.header('range');
       if (!rawUrl) return c.json({ error: 'URL required' }, 400);
-      if (range && !/^bytes=\\d*-\\d*$/.test(range)) {
+      if (range && !/^bytes=\d*-\d*$/.test(range)) {
         return c.json({ error: 'Only a single byte range is supported' }, 400);
       }
 
@@ -789,7 +789,7 @@ const providerStreams = [
 
       const upstreamType = (upstream.headers.get('content-type') || '').toLowerCase();
       const isPlaylist =
-        /(?:\\.m3u8?)(?:$)/i.test(target.pathname) ||
+        /(?:\.m3u8?)(?:$)/i.test(target.pathname) ||
         upstreamType.includes('mpegurl');
 
       const headers = new Headers();
@@ -809,13 +809,13 @@ const providerStreams = [
           }
         };
 
-        const rewritten = playlist.split(/(\\r?\\n)/).map((line) => {
+        const rewritten = playlist.split(/(\r?\n)/).map((line) => {
           const trimmed = line.trim();
           if (!trimmed) return line;
 
           if (trimmed.startsWith('#')) {
             // HLS tags such as EXT-X-KEY and EXT-X-MAP carry resource URLs in URI attributes.
-            return line.replace(/(\\bURI=)(["'])(.*?)\\2/gi, (_match, prefix, quote, uri) =>
+            return line.replace(/(\bURI=)(["'])(.*?)\2/gi, (_match, prefix, quote, uri) =>
               `${prefix}${quote}${throughProxy(uri)}${quote}`
             );
           }
