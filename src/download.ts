@@ -721,7 +721,42 @@ function makeTimestampNormalizer(init: Uint8Array): (fragment: Uint8Array) => vo
  * Unlike openSink(), this never creates a visible/incomplete download while the
  * remuxer is still working. The size cap prevents unbounded memory use.
  */
-function openDeferredDownloadSink(filename: string, mime: string): Sink {
+async function openDeferredDownloadSink(filename: string, mime: string): Promise<Sink> {
+  // Start the save picker while the Download button's user activation is still fresh.
+  // File System Access writes are staged by the browser and committed only on close(),
+  // so the destination never contains a partially converted MP4.
+  const picker = (window as any).showSaveFilePicker as
+    | ((options: unknown) => Promise<any>)
+    | undefined;
+  const activation = (navigator as any).userActivation as { isActive: boolean } | undefined;
+
+  if (picker && (!activation || activation.isActive)) {
+    const ext = filename.includes('.') ? '.' + filename.split('.').pop() : '';
+    let handle: any;
+    try {
+      try {
+        handle = await picker({
+          suggestedName: filename,
+          types: ext ? [{ description: 'MP4 video', accept: { [mime]: [ext] } }] : undefined
+        });
+      } catch (err) {
+        if ((err as { name?: string })?.name !== 'TypeError') throw err;
+        handle = await picker({ suggestedName: filename });
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name === 'AbortError') throw new DownloadCancelled();
+      throw err;
+    }
+
+    const writable = await handle.createWritable();
+    return {
+      write: chunk => writable.write(chunk),
+      close: () => writable.close(),
+      abort: () => writable.abort().catch(() => undefined)
+    };
+  }
+
+  // Browsers without the File System Access API must buffer until validation passes.
   const parts: BlobPart[] = [];
   let size = 0;
   return {
@@ -730,7 +765,6 @@ function openDeferredDownloadSink(filename: string, mime: string): Sink {
       if (size > MAX_IN_MEMORY_BYTES) {
         throw new Error('The converted file is too large to prepare in this browser. Try a smaller source.');
       }
-      // Copy the chunk so the remuxer can safely reuse its underlying buffer.
       parts.push(chunk.slice().buffer);
     },
     async close() {
@@ -761,16 +795,10 @@ export async function downloadMkvAsMp4(
   onProgress: (progress: DownloadProgress) => void,
   signal: AbortSignal
 ): Promise<void> {
-  const source = await findRangeSource(src, signal);
-  if (!source) {
-    throw new ConversionUnavailable('this server does not support ranged reads');
-  }
-  const { urlFor, length } = source;
-
-  // Keep the converted output private until it has passed validation. Starting a
-  // File System Access write early can create a visible partial file in Downloads.
+  // Open the save destination immediately from the Download click. The browser
+  // stages File System Access writes and only commits the completed file on close().
   const filename = `${sanitizeFilename(baseName)}.mp4`;
-  const sink = openDeferredDownloadSink(filename, 'video/mp4');
+  const sink = await openDeferredDownloadSink(filename, 'video/mp4');
 
   let workerUrl: string | null = null;
   let remuxer: Remuxer | null = null;
@@ -778,6 +806,12 @@ export async function downloadMkvAsMp4(
   let written = false;
 
   try {
+    const source = await findRangeSource(src, signal);
+    if (!source) {
+      throw new ConversionUnavailable('this server does not support ranged reads');
+    }
+    const { urlFor, length } = source;
+
     const workerScript = new URL('/libav/worker.js', window.location.origin).toString();
     workerUrl = URL.createObjectURL(
       new Blob([`importScripts(${JSON.stringify(workerScript)});`], { type: 'application/javascript' })
