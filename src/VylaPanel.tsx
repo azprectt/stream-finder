@@ -417,9 +417,6 @@ export function VylaPanel({ mediaId, mediaType, season, episode, onPlay }: VylaP
         <button type="button" style={busy === 'subtitles' ? activeButtonStyle : buttonStyle} onClick={loadSubtitles} disabled={!hasId || !!busy}>
           {busy === 'subtitles' ? 'Searching…' : 'Find subtitles'}
         </button>
-        <button type="button" style={busy === 'downloads' ? activeButtonStyle : buttonStyle} onClick={loadDownloads} disabled={!hasId || !!busy}>
-          {busy === 'downloads' ? 'Searching…' : 'Find downloads'}
-        </button>
         <button type="button" style={busy === 'health' ? activeButtonStyle : buttonStyle} onClick={probeHealth} disabled={!!busy}>
           {busy === 'health' ? 'Probing…' : 'Probe providers'}
         </button>
@@ -430,7 +427,6 @@ export function VylaPanel({ mediaId, mediaType, season, episode, onPlay }: VylaP
           ['streams', `Streams (${streams.length})`],
           ['embeds', `Embeds (${embeds.length})`],
           ['subtitles', `Subtitles (${subtitles.length})`],
-          ['downloads', `Downloads (${downloads.length})`],
           ['sources', `Sources (${sources.length})`],
           ['health', `Health (${Object.keys(health).length})`]
         ] as Array<[Tab, string]>).map(([value, label]) => (
@@ -531,13 +527,6 @@ export function VylaPanel({ mediaId, mediaType, season, episode, onPlay }: VylaP
                   <button type="button" style={buttonStyle} onClick={() => probeOneSource(source)} disabled={!!busy}>Probe</button>
                   <button type="button" style={buttonStyle} onClick={() => resolveOneSource(source)} disabled={!hasId || !!busy}>Resolve</button>
                 </div>
-              </div>
-            ))}
-            <h3 style={{ fontSize: '.88rem', margin: '17px 0 5px' }}>Download provider catalog</h3>
-            {downloadSources.map((source) => (
-              <div key={source.key} style={rowStyle}>
-                <div style={{ minWidth: 0, flex: 1 }}><div style={{ fontSize: '.82rem', fontWeight: 600 }}>{source.label}</div><div style={mutedStyle}>{source.key}</div></div>
-                <button type="button" style={buttonStyle} onClick={() => downloadOneSource(source)} disabled={!hasId || !!busy}>Query</button>
               </div>
             ))}
             <h3 style={{ fontSize: '.88rem', margin: '17px 0 5px' }}>Embed template catalog</h3>
