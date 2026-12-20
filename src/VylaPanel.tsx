@@ -506,7 +506,23 @@ export function VylaPanel({ mediaId, mediaType, season, episode, onPlay }: VylaP
                   <div style={{ fontSize: '.84rem', fontWeight: 650 }}>{download.label || download.source}</div>
                   <div style={mutedStyle}>{[download.source, download.quality, download.type].filter(Boolean).join(' · ')}</div>
                 </div>
-                <a href={download.url} target="_blank" rel="noopener noreferrer" style={{ ...buttonStyle, textDecoration: 'none' }}>Open link</a>
+                <button
+                  type="button"
+                  style={buttonStyle}
+                  onClick={() => {
+                    // Open a tab immediately so the browser allows the delayed navigation.
+                    const downloadTab = window.open('about:blank', '_blank');
+                    window.setTimeout(() => {
+                      if (downloadTab && !downloadTab.closed) {
+                        downloadTab.location.href = download.url;
+                      } else {
+                        window.location.href = download.url;
+                      }
+                    }, 5000);
+                  }}
+                >
+                  Download (wait 5s)
+                </button>
               </div>
             ))}
             {!downloads.length && <p style={mutedStyle}>Find downloads to query enabled download providers.</p>}
