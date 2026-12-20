@@ -458,6 +458,7 @@ export function VideoPlayer({
         <video
           ref={videoRef}
           controls
+          controlsList="nodownload"
           autoPlay
           playsInline
           style={{ position: 'absolute', inset: 0, display: 'block', width: '100%', height: '100%' }}
