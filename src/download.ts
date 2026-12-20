@@ -9,6 +9,8 @@
  *   written to disk in order. Live streams (no #EXT-X-ENDLIST) cannot be downloaded.
  */
 
+import { makeRemuxer } from 'libav-wasm';
+
 export interface DownloadProgress {
   done: number;
   total: number;
@@ -20,6 +22,17 @@ export class DownloadCancelled extends Error {
     this.name = 'DownloadCancelled';
   }
 }
+
+/** Thrown when an MKV cannot be converted in this browser, before anything was written. */
+export class ConversionUnavailable extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConversionUnavailable';
+  }
+}
+
+/** True when downloads can stream straight to disk (Chrome/Edge) instead of buffering in memory. */
+export const supportsFilePicker = () => typeof (window as any).showSaveFilePicker === 'function';
 
 const SEGMENT_CONCURRENCY = 6;
 const SEGMENT_RETRIES = 4;
@@ -557,5 +570,246 @@ export async function downloadFile(
     await sink.abort();
     if (signal.aborted) throw new DownloadCancelled();
     throw err;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* MKV -> MP4 conversion while downloading                              */
+/* ------------------------------------------------------------------ */
+
+const REMUX_BUFFER = 2_500_000;
+
+type Remuxer = Awaited<ReturnType<typeof makeRemuxer>>;
+type RemuxHeader = Awaited<ReturnType<Remuxer['init']>>;
+
+/** Finds a route (CDN direct, then the proxy) that answers ranged reads, and the file's byte length. */
+async function findRangeSource(
+  src: string,
+  signal: AbortSignal
+): Promise<{ urlFor: () => string; length: number } | null> {
+  const routes: Array<() => string> = [];
+  if (/^https:\/\//i.test(src)) routes.push(() => src);
+  routes.push(() => `/api/video?url=${encodeURIComponent(src)}`);
+
+  for (const urlFor of routes) {
+    try {
+      const res = await fetch(urlFor(), { signal, headers: { Range: 'bytes=0-1' } });
+      await res.body?.cancel();
+      if (res.status !== 206) continue;
+      const range = parseContentRange(res.headers.get('content-range'));
+      if (range && range.total && range.total > 0) return { urlFor, length: range.total };
+    } catch {
+      if (signal.aborted) throw new DownloadCancelled();
+    }
+  }
+  return null;
+}
+
+const withTimeout = <T>(promise: Promise<T>, ms: number, message: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    })
+  ]).finally(() => clearTimeout(timer));
+};
+
+/* ---- timestamp normalisation for the saved MP4 ------------------------------------------ */
+
+interface BoxInfo {
+  type: string;
+  start: number;
+  header: number;
+  size: number;
+}
+
+function* readBoxes(view: DataView, start: number, end: number): Generator<BoxInfo> {
+  let at = start;
+  while (at + 8 <= end) {
+    let size = view.getUint32(at, false);
+    let header = 8;
+    if (size === 1) {
+      if (at + 16 > end) return;
+      size = Number(view.getBigUint64(at + 8, false));
+      header = 16;
+    } else if (size === 0) {
+      size = end - at;
+    }
+    if (size < header || at + size > end) return;
+    const type = String.fromCharCode(
+      view.getUint8(at + 4), view.getUint8(at + 5), view.getUint8(at + 6), view.getUint8(at + 7)
+    );
+    yield { type, start: at, header, size };
+    at += size;
+  }
+}
+
+const childBoxes = (view: DataView, parent: BoxInfo, type: string): BoxInfo[] =>
+  Array.from(readBoxes(view, parent.start + parent.header, parent.start + parent.size)).filter(b => b.type === type);
+
+/**
+ * libav-wasm writes every fragment 10 s late so a streaming player never sees a negative time, and
+ * relies on the player's timestampOffset to undo it. A saved file has no such player, so it would
+ * start 10 s in. This subtracts the same amount from every fragment's decode time (tfdt), based on
+ * the first fragment, so the saved MP4 starts at 0 with audio and video still in sync.
+ */
+function makeTimestampNormalizer(init: Uint8Array): (fragment: Uint8Array) => void {
+  const timescales = new Map<number, number>();
+  const initView = new DataView(init.buffer, init.byteOffset, init.byteLength);
+  for (const moov of readBoxes(initView, 0, init.byteLength)) {
+    if (moov.type !== 'moov') continue;
+    for (const trak of childBoxes(initView, moov, 'trak')) {
+      const tkhd = childBoxes(initView, trak, 'tkhd')[0];
+      const mdia = childBoxes(initView, trak, 'mdia')[0];
+      const mdhd = mdia && childBoxes(initView, mdia, 'mdhd')[0];
+      if (!tkhd || !mdhd) continue;
+      const trackId = initView.getUint32(tkhd.start + tkhd.header + (initView.getUint8(tkhd.start + tkhd.header) === 1 ? 20 : 12), false);
+      const timescale = initView.getUint32(mdhd.start + mdhd.header + (initView.getUint8(mdhd.start + mdhd.header) === 1 ? 20 : 12), false);
+      if (timescale > 0) timescales.set(trackId, timescale);
+    }
+  }
+
+  let shiftSeconds: number | null = null;
+
+  return (fragment: Uint8Array) => {
+    const view = new DataView(fragment.buffer, fragment.byteOffset, fragment.byteLength);
+    for (const moof of readBoxes(view, 0, fragment.byteLength)) {
+      if (moof.type !== 'moof') continue;
+      const tracks: Array<{ timescale: number; tfdt: BoxInfo }> = [];
+      for (const traf of childBoxes(view, moof, 'traf')) {
+        const tfhd = childBoxes(view, traf, 'tfhd')[0];
+        const tfdt = childBoxes(view, traf, 'tfdt')[0];
+        if (!tfhd || !tfdt) continue;
+        const timescale = timescales.get(view.getUint32(tfhd.start + tfhd.header + 4, false));
+        if (timescale) tracks.push({ timescale, tfdt });
+      }
+
+      const read = (t: BoxInfo) => {
+        const base = t.start + t.header;
+        return view.getUint8(base) === 1 ? Number(view.getBigUint64(base + 4, false)) : view.getUint32(base + 4, false);
+      };
+
+      if (shiftSeconds === null && tracks.length) {
+        // The earliest track in the first fragment becomes time zero.
+        shiftSeconds = Math.min(...tracks.map(t => read(t.tfdt) / t.timescale));
+      }
+      if (!shiftSeconds) continue;
+
+      for (const { timescale, tfdt } of tracks) {
+        const base = tfdt.start + tfdt.header;
+        const next = Math.max(0, read(tfdt) - Math.round(shiftSeconds * timescale));
+        if (view.getUint8(base) === 1) view.setBigUint64(base + 4, BigInt(next), false);
+        else view.setUint32(base + 4, Math.min(next, 0xffffffff), false);
+      }
+    }
+  };
+}
+
+/**
+ * Convert an MKV (or other container) to MP4 while downloading it, using the same in-browser
+ * libav remuxer the player uses. Video is copied untouched; audio the browser cannot take in an
+ * MP4 is re-encoded to AAC. The result is a fragmented MP4, which plays in VLC, mpv and browsers.
+ *
+ * Throws ConversionUnavailable (before writing anything) if this file can't be converted here,
+ * so the caller can offer the original file instead.
+ */
+export async function downloadMkvAsMp4(
+  src: string,
+  baseName: string,
+  onProgress: (progress: DownloadProgress) => void,
+  signal: AbortSignal
+): Promise<void> {
+  const source = await findRangeSource(src, signal);
+  if (!source) {
+    throw new ConversionUnavailable('this server does not support ranged reads');
+  }
+  const { urlFor, length } = source;
+
+  // Open the save dialog first, while the click is still fresh: loading the decoder can take a while.
+  const filename = `${sanitizeFilename(baseName)}.mp4`;
+  const sink = await openSink(filename, 'video/mp4');
+
+  let workerUrl: string | null = null;
+  let remuxer: Remuxer | null = null;
+  let furthest = 0;
+  let written = false;
+
+  try {
+    const workerScript = new URL('/libav/worker.js', window.location.origin).toString();
+    workerUrl = URL.createObjectURL(
+      new Blob([`importScripts(${JSON.stringify(workerScript)});`], { type: 'application/javascript' })
+    );
+
+    let header: RemuxHeader;
+    try {
+      remuxer = await withTimeout(
+        makeRemuxer({
+          publicPath: new URL('/libav/', window.location.origin).toString(),
+          workerUrl,
+          bufferSize: REMUX_BUFFER,
+          length,
+          read: async (offset: number, size: number) => {
+            if (offset >= length) return new Uint8Array(0).buffer;
+            const end = Math.min(offset + Math.min(size, PROXY_CHUNK), length) - 1;
+            let lastError: unknown;
+            for (let attempt = 0; attempt < SEGMENT_RETRIES; attempt += 1) {
+              if (signal.aborted) throw new DownloadCancelled();
+              try {
+                const res = await fetch(urlFor(), { signal, headers: { Range: `bytes=${offset}-${end}` } });
+                if (res.status !== 206) throw new Error(`Range request failed (${res.status}).`);
+                const buf = await res.arrayBuffer();
+                furthest = Math.max(furthest, offset + buf.byteLength);
+                return buf;
+              } catch (err) {
+                if (signal.aborted) throw new DownloadCancelled();
+                lastError = err;
+                await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+              }
+            }
+            throw lastError instanceof Error ? lastError : new Error('Read failed.');
+          }
+        }),
+        30000,
+        'the converter did not load'
+      );
+      header = await withTimeout(remuxer.init(), 60000, 'the file could not be opened');
+    } catch (err) {
+      if (signal.aborted) throw new DownloadCancelled();
+      throw new ConversionUnavailable(err instanceof Error ? err.message : 'the converter failed to start');
+    }
+
+    const normalize = makeTimestampNormalizer(new Uint8Array(header.data));
+    await sink.write(new Uint8Array(header.data));
+    written = true;
+    onProgress({ done: 0, total: length });
+
+    for (;;) {
+      if (signal.aborted) throw new DownloadCancelled();
+      const chunk = await remuxer.read();
+      if (signal.aborted || chunk.cancelled) throw new DownloadCancelled();
+      if (chunk.data.byteLength) {
+        const bytes = new Uint8Array(chunk.data);
+        normalize(bytes);
+        await sink.write(bytes);
+      }
+      onProgress({ done: Math.min(furthest, length), total: length });
+      if (chunk.finished) break;
+    }
+
+    await sink.close();
+  } catch (err) {
+    await sink.abort();
+    if (signal.aborted) throw new DownloadCancelled();
+    // Only "nothing written yet" failures are recoverable by saving the original file instead.
+    if (written && err instanceof ConversionUnavailable) throw new Error(err.message);
+    throw err;
+  } finally {
+    try {
+      await remuxer?.destroy();
+    } catch {
+      /* worker already gone */
+    }
+    if (workerUrl) URL.revokeObjectURL(workerUrl);
   }
 }

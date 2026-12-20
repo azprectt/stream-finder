@@ -2,12 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import HLS from 'hls.js';
 import { MkvPlayer, isMkvStream } from './MkvPlayer';
 import {
+  ConversionUnavailable,
   DownloadCancelled,
   downloadFile,
   downloadHls,
+  downloadMkvAsMp4,
   fileDownloadUrl,
   guessExtension,
   sanitizeFilename,
+  supportsFilePicker,
   triggerBrowserDownload
 } from './download';
 
@@ -163,7 +166,11 @@ export function VideoPlayer({
   // Download: HLS VOD is stitched together in the browser; plain files are fetched in ranged pieces.
   const [dlProgress, setDlProgress] = useState<{ done: number; total: number } | null>(null);
   const [dlMessage, setDlMessage] = useState<string | null>(null);
+  const [dlVerb, setDlVerb] = useState('Downloading');
   const dlAbort = useRef<AbortController | null>(null);
+  const skipConvert = useRef<Set<string>>(new Set()); // MKVs that could not be converted in this browser
+  const isMkv = mode === 'video' && !hlsMode && isMkvStream(src, contentType);
+  const willConvert = isMkv && !!src && !skipConvert.current.has(src);
   const isEmbed = mode === 'iframe';
   const canDownload = !isLive && mode === 'video' && !!src && /^https?:\/\//i.test(src);
 
@@ -188,10 +195,8 @@ export function VideoPlayer({
     dlAbort.current = controller;
     setDlProgress({ done: 0, total: 0 });
     try {
-      if (hlsMode) {
-        const warning = await downloadHls(src, baseName, setDlProgress, controller.signal);
-        if (warning) setDlMessage(warning);
-      } else {
+      const saveOriginal = async () => {
+        setDlVerb('Downloading');
         const ok = await downloadFile(src, baseName, contentType, setDlProgress, controller.signal);
         if (!ok) {
           // Neither the file host nor the proxy supports ranged reads: let the browser try a plain download.
@@ -199,6 +204,29 @@ export function VideoPlayer({
           triggerBrowserDownload(fileDownloadUrl(src, filename), filename);
           setDlMessage('Your browser is saving this file directly. Check your downloads.');
         }
+      };
+
+      if (hlsMode) {
+        setDlVerb('Downloading');
+        const warning = await downloadHls(src, baseName, setDlProgress, controller.signal);
+        if (warning) setDlMessage(warning);
+      } else if (willConvert) {
+        setDlVerb('Converting to MP4');
+        try {
+          await downloadMkvAsMp4(src, baseName, setDlProgress, controller.signal);
+        } catch (err) {
+          if (!(err instanceof ConversionUnavailable)) throw err;
+          skipConvert.current.add(src);
+          if (supportsFilePicker()) {
+            // The save dialog needs a fresh click, so ask for one.
+            setDlMessage(`Couldn't convert this MKV to MP4 (${err.message}). Click Download again to save the original MKV.`);
+          } else {
+            setDlMessage(`Couldn't convert to MP4 (${err.message}), so the original MKV is being saved.`);
+            await saveOriginal();
+          }
+        }
+      } else {
+        await saveOriginal();
       }
     } catch (err) {
       if (!(err instanceof DownloadCancelled)) {
@@ -421,7 +449,7 @@ export function VideoPlayer({
             <>
               <span style={downloadNote}>
                 {dlProgress.total
-                  ? `Downloading ${Math.round((dlProgress.done / dlProgress.total) * 100)}%`
+                  ? `${dlVerb} ${Math.round((dlProgress.done / dlProgress.total) * 100)}%`
                   : 'Preparing…'}
               </span>
               <button type="button" style={downloadButton} onClick={() => dlAbort.current?.abort()}>
@@ -433,9 +461,15 @@ export function VideoPlayer({
               type="button"
               style={isEmbed ? { ...downloadButton, opacity: 0.7 } : downloadButton}
               onClick={startDownload}
-              title={isEmbed ? "Embedded players can't be downloaded" : 'Download this stream'}
+              title={
+                isEmbed
+                  ? "Embedded players can't be downloaded"
+                  : willConvert
+                    ? 'Download this stream, converted from MKV to MP4'
+                    : 'Download this stream'
+              }
             >
-              ⬇ Download
+              ⬇ Download{willConvert ? ' (MP4)' : ''}
             </button>
           )}
         </div>
