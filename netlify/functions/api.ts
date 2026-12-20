@@ -3,13 +3,27 @@ import { createApp } from '../../api/app';
 export const handler = async (event: any) => {
   try {
     const app = createApp();
-    const path = event.path || '/';
+    const eventPath = event.path || '/';
+    const functionPrefix = '/.netlify/functions/api';
+    const path = eventPath.startsWith(functionPrefix)
+      ? `/api${eventPath.slice(functionPrefix.length) || ''}`
+      : eventPath;
     const method = event.httpMethod || 'GET';
     const headers = new Headers(event.headers || {});
     
     const protocol = event.headers['x-forwarded-proto'] || 'https';
     const host = event.headers['x-forwarded-host'] || event.headers['host'];
-    const queryString = event.rawQuery ? `?${event.rawQuery}` : '';
+    // Netlify's v1 event shape commonly supplies queryStringParameters rather
+    // than rawQuery. Preserve the query string or /api/resolve and /api/hls
+    // receive no URL and the player can remain stuck checking the stream.
+    const queryValues = event.multiValueQueryStringParameters || event.queryStringParameters || {};
+    const encodedQuery = event.rawQuery ||
+      Object.entries(queryValues).flatMap(([key, value]: [string, any]) =>
+        (Array.isArray(value) ? value : [value]).map(item =>
+          `${encodeURIComponent(key)}=${encodeURIComponent(String(item ?? ''))}`
+        )
+      ).join('&');
+    const queryString = encodedQuery ? `?${encodedQuery}` : '';
     const url = `${protocol}://${host}${path}${queryString}`;
     
     console.log('API request:', method, path, 'TMDB_KEY:', process.env.TMDB_API_KEY ? 'set' : 'NOT SET');
