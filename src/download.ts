@@ -717,6 +717,37 @@ function makeTimestampNormalizer(init: Uint8Array): (fragment: Uint8Array) => vo
 }
 
 /**
+ * Buffer a converted file and start the browser download only after close().
+ * Unlike openSink(), this never creates a visible/incomplete download while the
+ * remuxer is still working. The size cap prevents unbounded memory use.
+ */
+function openDeferredDownloadSink(filename: string, mime: string): Sink {
+  const parts: BlobPart[] = [];
+  let size = 0;
+  return {
+    async write(chunk) {
+      size += chunk.byteLength;
+      if (size > MAX_IN_MEMORY_BYTES) {
+        throw new Error('The converted file is too large to prepare in this browser. Try a smaller source.');
+      }
+      // Copy the chunk so the remuxer can safely reuse its underlying buffer.
+      parts.push(chunk.slice().buffer);
+    },
+    async close() {
+      const blob = new Blob(parts, { type: mime });
+      const href = URL.createObjectURL(blob);
+      triggerBrowserDownload(href, filename);
+      setTimeout(() => URL.revokeObjectURL(href), 60_000);
+      parts.length = 0;
+    },
+    async abort() {
+      parts.length = 0;
+      size = 0;
+    }
+  };
+}
+
+/**
  * Convert an MKV (or other container) to MP4 while downloading it, using the same in-browser
  * libav remuxer the player uses. Video is copied untouched; audio the browser cannot take in an
  * MP4 is re-encoded to AAC. The result is a fragmented MP4, which plays in VLC, mpv and browsers.
@@ -736,9 +767,10 @@ export async function downloadMkvAsMp4(
   }
   const { urlFor, length } = source;
 
-  // Open the save dialog first, while the click is still fresh: loading the decoder can take a while.
+  // Keep the converted output private until it has passed validation. Starting a
+  // File System Access write early can create a visible partial file in Downloads.
   const filename = `${sanitizeFilename(baseName)}.mp4`;
-  const sink = await openSink(filename, 'video/mp4');
+  const sink = openDeferredDownloadSink(filename, 'video/mp4');
 
   let workerUrl: string | null = null;
   let remuxer: Remuxer | null = null;
