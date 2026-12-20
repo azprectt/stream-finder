@@ -491,9 +491,13 @@ export function VideoPlayer({
           {dlProgress ? (
             <>
               <span style={downloadNote}>
-                {dlProgress.total
-                  ? `${dlVerb} ${Math.round((dlProgress.done / dlProgress.total) * 100)}%`
-                  : 'Preparing…'}
+                {dlProgress.message
+                  ? dlProgress.total
+                    ? `${dlProgress.message} ${Math.round((dlProgress.done / dlProgress.total) * 100)}%`
+                    : dlProgress.message
+                  : dlProgress.total
+                    ? `${dlVerb} ${Math.round((dlProgress.done / dlProgress.total) * 100)}%`
+                    : 'Preparing…'}
               </span>
               <button type="button" style={downloadButton} onClick={() => dlAbort.current?.abort()}>
                 Cancel
