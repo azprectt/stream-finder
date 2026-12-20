@@ -10,9 +10,10 @@ import {
   fileDownloadUrl,
   guessExtension,
   sanitizeFilename,
-  supportsFilePicker,
+  savePreparedMp4,
   triggerBrowserDownload
 } from './download';
+import type { PreparedMp4Download } from './download';
 
 interface VideoPlayerProps {
   url?: string;
@@ -167,6 +168,8 @@ export function VideoPlayer({
   const [dlProgress, setDlProgress] = useState<{ done: number; total: number } | null>(null);
   const [dlMessage, setDlMessage] = useState<string | null>(null);
   const [dlVerb, setDlVerb] = useState('Downloading');
+  const [preparedMp4, setPreparedMp4] = useState<PreparedMp4Download | null>(null);
+  const preparedMp4Ref = useRef<PreparedMp4Download | null>(null);
   const dlAbort = useRef<AbortController | null>(null);
   const skipConvert = useRef<Set<string>>(new Set()); // MKVs that could not be converted in this browser
   const isMkv = mode === 'video' && !hlsMode && isMkvStream(src, contentType);
@@ -178,11 +181,21 @@ export function VideoPlayer({
   useEffect(() => {
     setDlMessage(null);
     setDlProgress(null);
-    return () => dlAbort.current?.abort();
+    const previousPrepared = preparedMp4Ref.current;
+    preparedMp4Ref.current = null;
+    setPreparedMp4(null);
+    previousPrepared?.dispose();
+
+    return () => {
+      dlAbort.current?.abort();
+      const pendingPrepared = preparedMp4Ref.current;
+      preparedMp4Ref.current = null;
+      pendingPrepared?.dispose();
+    };
   }, [url]);
 
   const startDownload = async () => {
-    if (dlProgress) return;
+    if (dlProgress || preparedMp4Ref.current) return;
     setDlMessage(null);
 
     if (isEmbed || !src) {
@@ -194,12 +207,12 @@ export function VideoPlayer({
     const controller = new AbortController();
     dlAbort.current = controller;
     setDlProgress({ done: 0, total: 0 });
+
     try {
       const saveOriginal = async () => {
         setDlVerb('Downloading');
         const ok = await downloadFile(src, baseName, contentType, setDlProgress, controller.signal);
         if (!ok) {
-          // Neither the file host nor the proxy supports ranged reads: let the browser try a plain download.
           const filename = `${baseName}.${guessExtension(src, contentType)}`;
           triggerBrowserDownload(fileDownloadUrl(src, filename), filename);
           setDlMessage('Your browser is saving this file directly. Check your downloads.');
@@ -211,19 +224,20 @@ export function VideoPlayer({
         const warning = await downloadHls(src, baseName, setDlProgress, controller.signal);
         if (warning) setDlMessage(warning);
       } else if (willConvert) {
-        setDlVerb('Converting to MP4');
+        setDlVerb('Converting to H.264 MP4');
         try {
-          await downloadMkvAsMp4(src, baseName, setDlProgress, controller.signal);
+          const prepared = await downloadMkvAsMp4(src, baseName, setDlProgress, controller.signal);
+          if (controller.signal.aborted) {
+            prepared.dispose();
+            throw new DownloadCancelled();
+          }
+          preparedMp4Ref.current = prepared;
+          setPreparedMp4(prepared);
+          setDlMessage('MP4 conversion finished and passed validation. Click Save MP4 to start the download.');
         } catch (err) {
           if (!(err instanceof ConversionUnavailable)) throw err;
           skipConvert.current.add(src);
-          if (supportsFilePicker()) {
-            // The save dialog needs a fresh click, so ask for one.
-            setDlMessage(`Couldn't convert this MKV to MP4 (${err.message}). Click Download again to save the original MKV.`);
-          } else {
-            setDlMessage(`Couldn't convert to MP4 (${err.message}), so the original MKV is being saved.`);
-            await saveOriginal();
-          }
+          setDlMessage(`Couldn't create a compatible H.264/AAC MP4 (${err.message}). Click Download again to save the original MKV.`);
         }
       } else {
         await saveOriginal();
@@ -233,7 +247,36 @@ export function VideoPlayer({
         setDlMessage(err instanceof Error ? err.message : 'Download failed.');
       }
     } finally {
-      dlAbort.current = null;
+      if (dlAbort.current === controller) dlAbort.current = null;
+      setDlProgress(null);
+    }
+  };
+
+  const saveConvertedMp4 = async () => {
+    const prepared = preparedMp4Ref.current;
+    if (!prepared || dlProgress) return;
+
+    const controller = new AbortController();
+    dlAbort.current = controller;
+    setDlVerb('Saving MP4');
+    setDlMessage(null);
+    setDlProgress({ done: 0, total: prepared.file.size });
+
+    try {
+      await savePreparedMp4(prepared, setDlProgress, controller.signal);
+      if (preparedMp4Ref.current === prepared) {
+        preparedMp4Ref.current = null;
+        setPreparedMp4(null);
+      }
+      setDlMessage('MP4 saved successfully.');
+    } catch (err) {
+      if (err instanceof DownloadCancelled) {
+        setDlMessage('Save cancelled. Your converted MP4 is still ready to save.');
+      } else {
+        setDlMessage(err instanceof Error ? err.message : 'Could not save the converted MP4.');
+      }
+    } finally {
+      if (dlAbort.current === controller) dlAbort.current = null;
       setDlProgress(null);
     }
   };
@@ -456,6 +499,15 @@ export function VideoPlayer({
                 Cancel
               </button>
             </>
+          ) : preparedMp4 ? (
+            <button
+              type="button"
+              style={downloadButton}
+              onClick={saveConvertedMp4}
+              title="Save the completed and verified H.264/AAC MP4"
+            >
+              ⬇ Save MP4
+            </button>
           ) : (
             <button
               type="button"
@@ -465,7 +517,7 @@ export function VideoPlayer({
                 isEmbed
                   ? "Embedded players can't be downloaded"
                   : willConvert
-                    ? 'Download this stream, converted from MKV to MP4'
+                    ? 'Convert this MKV to H.264/AAC MP4, then save it'
                     : 'Download this stream'
               }
             >
