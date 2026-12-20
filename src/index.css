@@ -881,6 +881,51 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline:2px so
   .poster-row { gap:7px; }
   .live-tv-main div[style*="grid-template-columns"] { grid-template-columns:repeat(2,minmax(0,1fr)) !important; }
 }
+/* Keep the active player visible when an iPhone rotates into landscape. */
+@media (max-width: 900px) and (orientation: landscape) {
+  .player-modal {
+    align-items: stretch;
+    padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  }
+  .player-container {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    max-height: 100vh;
+    max-height: 100dvh;
+    padding: 8px;
+    border-radius: 12px;
+  }
+  .player-topbar {
+    flex: 0 0 auto;
+    min-height: 34px;
+    margin-bottom: 6px;
+  }
+  .player-layout {
+    flex: 1 1 auto;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) minmax(132px, 190px);
+    gap: 8px;
+    overflow: hidden;
+  }
+  .player-main {
+    min-height: 0;
+    height: 100%;
+  }
+  .player-main > div {
+    height: 100%;
+    max-height: calc(100dvh - 64px);
+    aspect-ratio: auto;
+  }
+  .player-main iframe,
+  .player-main video {
+    max-height: calc(100dvh - 64px);
+  }
+  .source-rail {
+    max-height: calc(100dvh - 64px);
+  }
+}
+
 @media (hover:none) { button:hover,.poster-card:hover,.result:hover { transform:none; } }
 
 /* Header + hero refinements: preserve the original animated purple/teal page background. */
