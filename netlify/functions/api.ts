@@ -23,7 +23,14 @@ export const handler = async (event: any) => {
 
     const request = new Request(url, { method, headers, body });
     const response = await app.fetch(request);
-    const responseBody = await response.text();
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    const isTextual =
+      contentType.startsWith('text/') ||
+      /(?:\\bjson\\b|javascript|xml|mpegurl|x-www-form-urlencoded)/i.test(contentType);
+    const isBinary = !isTextual;
+    const responseBody = isBinary
+      ? Buffer.from(await response.arrayBuffer()).toString('base64')
+      : await response.text();
     const responseHeaders: any = {};
     
     response.headers.forEach((value, key) => {
@@ -34,6 +41,7 @@ export const handler = async (event: any) => {
       statusCode: response.status,
       headers: responseHeaders,
       body: responseBody,
+      ...(isBinary ? { isBase64Encoded: true } : {}),
     };
   } catch (err: any) {
     console.error('API error:', err.message, err.stack);
