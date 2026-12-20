@@ -463,6 +463,114 @@ export async function downloadHls(
 const DIRECT_CHUNK = 8 * 1024 * 1024;
 const FILE_CONCURRENCY = 3;
 
+// Netlify's buffered function responses are limited to 6 MB. The API adapter
+// Base64-encodes binary responses, so keep every upstream video range well
+// below that limit and reassemble larger Mediabunny reads in the browser.
+const CONVERSION_PROXY_RANGE_SIZE = 2 * 1024 * 1024;
+const CONVERSION_PROXY_RANGE_CONCURRENCY = 2;
+
+async function fetchProxyRangeChunks(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const request = new Request(input, init);
+  const rangeHeader = request.headers.get('range');
+  const match = /^bytes=(\\d+)-(\\d+)$/i.exec(rangeHeader || '');
+
+  if (!match) return fetch(request);
+
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const requestedLength = end - start + 1;
+
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    start < 0 ||
+    end < start ||
+    requestedLength <= CONVERSION_PROXY_RANGE_SIZE
+  ) {
+    return fetch(request);
+  }
+
+  const chunks: Array<{ start: number; end: number; data: Uint8Array; headers: Headers; total: number | null }> = [];
+
+  for (
+    let batchStart = start;
+    batchStart <= end;
+    batchStart += CONVERSION_PROXY_RANGE_SIZE * CONVERSION_PROXY_RANGE_CONCURRENCY
+  ) {
+    const batch = Array.from({ length: CONVERSION_PROXY_RANGE_CONCURRENCY }, (_, index) => {
+      const chunkStart = batchStart + index * CONVERSION_PROXY_RANGE_SIZE;
+      if (chunkStart > end) return null;
+      return {
+        start: chunkStart,
+        end: Math.min(end, chunkStart + CONVERSION_PROXY_RANGE_SIZE - 1)
+      };
+    }).filter((value): value is { start: number; end: number } => value !== null);
+
+    const responses = await Promise.all(batch.map(async range => {
+      const headers = new Headers(request.headers);
+      headers.set('range', `bytes=${range.start}-${range.end}`);
+      const chunkRequest = new Request(request, { headers });
+      const response = await fetch(chunkRequest);
+
+      if (response.status !== 206) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error(`Video proxy range request failed (${response.status}).`);
+      }
+
+      const contentRange = parseContentRange(response.headers.get('content-range'));
+      if (
+        !contentRange ||
+        contentRange.start !== range.start ||
+        contentRange.end !== range.end
+      ) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error('The video source returned an invalid byte range.');
+      }
+
+      const data = new Uint8Array(await response.arrayBuffer());
+      if (data.byteLength !== range.end - range.start + 1) {
+        throw new Error('The video source returned an incomplete byte range.');
+      }
+
+      return {
+        ...range,
+        data,
+        headers: response.headers,
+        total: contentRange.total
+      };
+    }));
+
+    chunks.push(...responses);
+  }
+
+  let total: number | null = null;
+  for (const chunk of chunks) {
+    if (chunk.total !== null) {
+      if (total !== null && total !== chunk.total) {
+        throw new Error('The video source changed size while it was being read.');
+      }
+      total = chunk.total;
+    }
+  }
+
+  const combined = new Uint8Array(requestedLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk.data, offset);
+    offset += chunk.data.byteLength;
+  }
+
+  const responseHeaders = new Headers(chunks[0]?.headers);
+  responseHeaders.set('content-range', `bytes ${start}-${end}/${total ?? '*'}`);
+  responseHeaders.set('content-length', String(combined.byteLength));
+
+  return new Response(combined, {
+    status: 206,
+    statusText: 'Partial Content',
+    headers: responseHeaders
+  });
+}
+
 interface FileSource {
   chunk: number;
   urlFor: () => string;
@@ -781,7 +889,10 @@ export async function downloadMkvAsMp4(
         `/api/video?url=${encodeURIComponent(src)}`,
         {
           maxCacheSize: 64 * 1024 * 1024,
-          parallelism: 4,
+          parallelism: 2,
+          // Mediabunny can request large ranges. Split those into small proxied
+          // reads so Netlify never has to buffer and Base64-encode a huge body.
+          fetchFn: (request, requestInit) => fetchProxyRangeChunks(request, requestInit),
           // Avoid endless retries when an upstream video URL is dead.
           getRetryDelay: previousAttempts =>
             previousAttempts >= 3 ? null : Math.min(1 * 2 ** previousAttempts, 8)
