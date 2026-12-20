@@ -28,6 +28,8 @@ import type { StreamTargetChunk } from 'mediabunny';
 export interface DownloadProgress {
   done: number;
   total: number;
+  /** Human-readable stage text while the converter is preparing or encoding. */
+  message?: string;
 }
 
 export class DownloadCancelled extends Error {
@@ -755,6 +757,7 @@ export async function downloadMkvAsMp4(
   let conversion: Conversion | null = null;
   let output: Output | null = null;
   let staged: StagedMp4File | null = null;
+  let stopOutputProgress: (() => void) | null = null;
   let completed = false;
 
   const onAbort = () => {
@@ -776,15 +779,22 @@ export async function downloadMkvAsMp4(
       formats: ALL_FORMATS,
       source: new UrlSource(
         `/api/video?url=${encodeURIComponent(src)}`,
-        { maxCacheSize: 64 * 1024 * 1024, parallelism: 4 }
+        {
+          maxCacheSize: 64 * 1024 * 1024,
+          parallelism: 4,
+          // Avoid endless retries when an upstream video URL is dead.
+          getRetryDelay: previousAttempts =>
+            previousAttempts >= 3 ? null : Math.min(1 * 2 ** previousAttempts, 8)
+        }
       )
     });
 
-    onProgress({ done: 0, total: 100 });
+    onProgress({ done: 0, total: 0, message: 'Opening stream and reading media information…' });
     if (!(await input.canRead())) {
       throw new ConversionUnavailable('the source is not a supported media file');
     }
 
+    onProgress({ done: 0, total: 0, message: 'Checking the video track…' });
     const videoTrack = await input.getPrimaryVideoTrack();
     if (!videoTrack) {
       throw new ConversionUnavailable('the source does not contain a video track');
@@ -800,6 +810,22 @@ export async function downloadMkvAsMp4(
       throw new ConversionUnavailable('this browser cannot decode the source audio codec or profile');
     }
 
+    // Mediabunny's percentage callback calculates the duration of every output
+    // track before encoding. If an MKV has no duration metadata, it may need to
+    // scan the entire file first. Only enable time-based progress when duration
+    // is already available from metadata.
+    onProgress({ done: 0, total: 0, message: 'Reading media duration metadata…' });
+    const videoDurationMetadata = await videoTrack.getDurationFromMetadata();
+    const audioDurationMetadata = sourceAudioTrack
+      ? await sourceAudioTrack.getDurationFromMetadata()
+      : null;
+    const canTrackTimeProgress =
+      Number.isFinite(videoDurationMetadata) &&
+      (videoDurationMetadata ?? 0) > 0 &&
+      (!sourceAudioTrack ||
+        (Number.isFinite(audioDurationMetadata) && (audioDurationMetadata ?? 0) > 0));
+
+    onProgress({ done: 0, total: 0, message: 'Checking device encoders…' });
     const width = await videoTrack.getDisplayWidth();
     const height = await videoTrack.getDisplayHeight();
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
@@ -828,10 +854,28 @@ export async function downloadMkvAsMp4(
 
     if (signal.aborted) throw new DownloadCancelled();
 
+    onProgress({ done: 0, total: 0, message: 'Preparing temporary MP4 file…' });
     staged = await createStagedMp4File();
     output = new Output({
       format: new Mp4OutputFormat(),
       target: staged.target
+    });
+
+    let outputBytesWritten = 0;
+    let lastBytesReported = 0;
+    let conversionPercent = 0;
+    stopOutputProgress = output.target.on('write', ({ end }) => {
+      outputBytesWritten = Math.max(outputBytesWritten, end);
+      // StreamTarget can emit hundreds of small writes. Update the UI in 2 MiB steps.
+      if (outputBytesWritten - lastBytesReported < 2 * 1024 * 1024) return;
+      lastBytesReported = outputBytesWritten;
+
+      const megabytes = (outputBytesWritten / (1024 * 1024)).toFixed(1);
+      onProgress({
+        done: canTrackTimeProgress ? conversionPercent : outputBytesWritten,
+        total: canTrackTimeProgress ? 100 : 0,
+        message: `Encoding video · ${megabytes} MB generated`
+      });
     });
 
     try {
@@ -867,11 +911,27 @@ export async function downloadMkvAsMp4(
       );
     }
 
-    conversion.onProgress = progress => {
-      if (signal.aborted) return;
-      // Keep this below 100 until execute() resolves and the output is validated.
-      onProgress({ done: Math.min(99, Math.floor(progress * 99)), total: 100 });
-    };
+    if (canTrackTimeProgress) {
+      conversion.onProgress = progress => {
+        if (signal.aborted) return;
+        // Keep this below 100 until execute() resolves and the output is validated.
+        conversionPercent = Math.min(99, Math.floor(progress * 99));
+        const megabytes = (outputBytesWritten / (1024 * 1024)).toFixed(1);
+        onProgress({
+          done: conversionPercent,
+          total: 100,
+          message: `Encoding video · ${megabytes} MB generated`
+        });
+      };
+    } else {
+      // Leaving onProgress unset prevents Mediabunny from doing an expensive
+      // full-file duration scan before encoding MKVs without duration metadata.
+      onProgress({
+        done: 0,
+        total: 0,
+        message: 'Encoding video · waiting for the first output data…'
+      });
+    }
 
     if (signal.aborted) throw new DownloadCancelled();
 
@@ -888,6 +948,11 @@ export async function downloadMkvAsMp4(
 
     if (signal.aborted) throw new DownloadCancelled();
 
+    onProgress({
+      done: canTrackTimeProgress ? 99 : outputBytesWritten,
+      total: canTrackTimeProgress ? 100 : 0,
+      message: 'Encoding finished · validating the MP4…'
+    });
     const rawFile = await staged.handle.getFile();
     const filename = `${sanitizeFilename(baseName)}.mp4`;
     const verifiedFile = new File([rawFile], filename, { type: 'video/mp4' });
@@ -923,6 +988,7 @@ export async function downloadMkvAsMp4(
     );
   } finally {
     signal.removeEventListener('abort', onAbort);
+    stopOutputProgress?.();
     input?.dispose();
 
     if (!completed) {
