@@ -439,7 +439,7 @@ useEffect(() => {
           : channelMetadataResult.value?.channels || [])
       : [];
     const normalizeChannelName = (name: string) =>
-      name.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '')
+      name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
         .toLowerCase().replace(/[^a-z0-9]+/g, '');
     const metadataById = new Map<string, ChannelMetadata>();
     const metadataByName = new Map<string, ChannelMetadata>();
@@ -459,9 +459,14 @@ useEffect(() => {
         ? metadataById.get(channel.tvgId.toLowerCase())
         : undefined) || metadataByName.get(normalizeChannelName(channel.title));
 
-      const rawLanguages = channel.languages || metadata?.languages ||
-        (channel.language ? [channel.language] : []);
-      const languages = (Array.isArray(rawLanguages) ? rawLanguages : [rawLanguages])
+      const directLanguages = [
+        ...(channel.languages || []),
+        ...(channel.language ? [channel.language] : [])
+      ];
+      const metadataLanguages = metadata?.languages
+        ? (Array.isArray(metadata.languages) ? metadata.languages : [metadata.languages])
+        : [];
+      const languages = [...directLanguages, ...metadataLanguages]
         .map(language => String(language).toLowerCase());
       const country = (channel.country || metadata?.country || '').toLowerCase();
 
