@@ -7,6 +7,7 @@ export interface TvChannel {
   id: string;
   title: string;
   image?: string;
+  catalogType?: string;
 }
 
 export interface PlayableStream {
@@ -34,8 +35,29 @@ export function tvCatalogIds(manifest: unknown): string[] {
   return ids;
 }
 
+/** Return every catalog with a usable type and ID, including catalogs with required extras. */
+export function addonCatalogEntries(manifest: unknown): Array<{ type: string; id: string }> {
+  const catalogs = (manifest as { catalogs?: unknown } | null)?.catalogs;
+  if (!Array.isArray(catalogs)) return [];
+
+  const entries: Array<{ type: string; id: string }> = [];
+  for (const entry of catalogs) {
+    const catalog = entry as { type?: unknown; id?: unknown } | null;
+    if (
+      !catalog ||
+      typeof catalog.type !== 'string' ||
+      !/^[a-z0-9_-]{1,40}$/i.test(catalog.type) ||
+      typeof catalog.id !== 'string' ||
+      !catalog.id.trim()
+    ) continue;
+
+    entries.push({ type: catalog.type, id: catalog.id.trim() });
+  }
+  return entries;
+}
+
 /** Catalog response -> channel list. */
-export function metasToChannels(data: unknown): TvChannel[] {
+export function metasToChannels(data: unknown, catalogType = 'tv'): TvChannel[] {
   const metas = (data as { metas?: unknown } | null)?.metas;
   if (!Array.isArray(metas)) return [];
 
@@ -56,6 +78,7 @@ export function metasToChannels(data: unknown): TvChannel[] {
     channels.push({
       id: String(m.id),
       title: (title ?? 'Channel').trim(),
+      catalogType,
       ...(image ? { image } : {})
     });
   }
