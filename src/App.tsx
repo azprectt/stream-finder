@@ -545,8 +545,8 @@ useEffect(() => {
     const seenUrls = new Set<string>();
 
     const dedupedChannels = languageFilteredChannels.filter(channel => {
-      // Highfly catalog entries are preserved without title-prefix or URL deduplication.
-      if (channel.source === 'highfly') return true;
+      // Highfly and FlixNest catalog entries bypass title-prefix and URL deduplication.
+      if (channel.source === 'highfly' || channel.source === 'flixnest') return true;
       if (hasHiddenChannelPrefix(channel.title)) return false;
       if (seenUrls.has(channel.url)) return false;
 
