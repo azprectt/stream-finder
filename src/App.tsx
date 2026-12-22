@@ -1137,14 +1137,10 @@ useEffect(() => {
                     .filter((channel, idx, arr) => {
   const title = channel.title.toLowerCase();
 
-  const isDuplicate = ['general', 'entertainment', 'news']
-    .some(dup => title.includes(dup));
+  if (!title.includes(tvSearchQuery.trim().toLowerCase())) return false;
 
-  if (isDuplicate) return false;
-
-  if (!title.includes(tvSearchQuery.toLowerCase())) return false;
-
-  if (arr.findIndex(c => c.title === channel.title) !== idx) {
+  // Keep real channels such as BBC News and Sky News; only collapse exact duplicates.
+  if (arr.findIndex(c => c.title.toLowerCase() === title) !== idx) {
     return false;
   }
 
@@ -1169,11 +1165,11 @@ useEffect(() => {
 })
 .sort((a, b) => {
   if (tvSortMode === 'group') {
-    return (a.group || 'Other').localeCompare(b.group || 'Other')
-      || a.title.localeCompare(b.title);
+    return (a.group || 'Other').localeCompare(b.group || 'Other', undefined, { sensitivity: 'base' })
+      || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
   }
 
-  return a.title.localeCompare(b.title);
+  return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
 })
 .map((channel, idx) => (
                 <button
