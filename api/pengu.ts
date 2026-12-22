@@ -6,6 +6,7 @@
 export interface TvChannel {
   id: string;
   title: string;
+  image?: string;
 }
 
 export interface PlayableStream {
@@ -40,10 +41,23 @@ export function metasToChannels(data: unknown): TvChannel[] {
 
   const channels: TvChannel[] = [];
   for (const entry of metas) {
-    const m = entry as { id?: unknown; name?: unknown; title?: unknown } | null;
+    const m = entry as {
+      id?: unknown;
+      name?: unknown;
+      title?: unknown;
+      poster?: unknown;
+      background?: unknown;
+      logo?: unknown;
+    } | null;
     if (!m || (typeof m.id !== 'string' && typeof m.id !== 'number') || m.id === '') continue;
     const title = [m.name, m.title].find((t): t is string => typeof t === 'string' && t.trim() !== '');
-    channels.push({ id: String(m.id), title: (title ?? 'Channel').trim() });
+    const image = [m.poster, m.background, m.logo]
+      .find((value): value is string => typeof value === 'string' && /^https?:\/\//i.test(value));
+    channels.push({
+      id: String(m.id),
+      title: (title ?? 'Channel').trim(),
+      ...(image ? { image } : {})
+    });
   }
   return channels;
 }
