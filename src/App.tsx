@@ -78,7 +78,7 @@ const isEventChannel = (title: string) =>
 
 // Hide channels whose names are prefixed with TV or clock emojis.
 const hasHiddenChannelPrefix = (title: string) =>
-  /^\\s*(?:📺|[\\u{1F550}-\\u{1F567}]|⏰|⌚|⏱️?|⏲️?|🕰️?|⏳|⌛)/u.test(title);
+  /^\s*(?:📺|[\u{1F550}-\u{1F567}]|⏰|⌚|⏱️?|⏲️?|🕰️?|⏳|⌛)/u.test(title);
 
 const isSportsProgram = (title: string) =>
   /\b(nba|wnba|nfl|mlb|nhl|ncaa|ufc|fifa|mls|premier league|champions league|basketball|football|baseball|hockey|soccer|tennis|golf|boxing|racing|motorsport)\b/i.test(title);
