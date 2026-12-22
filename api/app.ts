@@ -139,13 +139,15 @@ export function createApp() {
         : tvCatalogIds(manifest).map((id) => ({ type: 'tv', id }));
 
       const catalogs = await Promise.all(
-        catalogEntries.map(({ type, id }) =>
-          fetch(`${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`, {
+        catalogEntries.map(({ type, id, extraParams }) => {
+          const query = new URLSearchParams(extraParams).toString();
+          const catalogUrl = `${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json${query ? `?${query}` : ''}`;
+          return fetch(catalogUrl, {
             signal: AbortSignal.timeout(10000)
           })
             .then((response) => response.ok ? response.json() : null)
-            .catch(() => null)
-        )
+            .catch(() => null);
+        })
       );
 
       const channels = catalogEntries.flatMap((entry, index) =>
