@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { resolveMedia, ResolveError } from './resolve';
-import { tvCatalogIds, addonCatalogEntries, metasToChannels, pickStream, isBlockedUrl } from './pengu';
+import { tvCatalogIds, addonCatalogEntries, metasToChannels, pickStream, pickStreams, isBlockedUrl } from './pengu';
 
 interface StreamResponse {
   success: boolean;
@@ -155,11 +155,11 @@ export function createApp() {
       );
 
       // Preserve all Highfly catalog entries; Pengu keeps its existing ID deduplication.
-      const result = provider !== 'pengu'
-        ? channels
-        : channels.filter((channel, index, all) =>
-            all.findIndex((item) => item.id === channel.id) === index
-          );
+      const result = channels.filter((channel, index, all) =>
+        all.findIndex((item) =>
+          item.id === channel.id && item.catalogType === channel.catalogType
+        ) === index
+      );
 
       return result.map((channel) => ({ ...channel, source: provider }));
     } catch (err) {
@@ -203,9 +203,12 @@ export function createApp() {
         signal: AbortSignal.timeout(15000)
       });
       if (!res.ok) return c.json({ error: 'No stream for that channel' }, 404);
-      const stream = pickStream(await res.json());
-      if (!stream) return c.json({ error: 'No playable stream for that channel' }, 404);
-      return c.json({ ...stream, success: true });
+      const streamData = await res.json();
+      const streams = pickStreams(streamData);
+      if (streams.length === 0) return c.json({ error: 'No playable stream for that channel' }, 404);
+      // Keep the preferred stream at the top level for older clients and expose all
+      // alternatives so the UI can switch if the preferred source is offline.
+      return c.json({ ...streams[0], streams, success: true });
     } catch (err) {
       console.error(`${source} TV stream error:`, err);
       return c.json({ error: 'Failed to load channel' }, 502);
