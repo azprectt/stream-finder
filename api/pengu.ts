@@ -41,7 +41,7 @@ export function addonCatalogEntries(manifest: unknown): Array<{ type: string; id
   const catalogs = (manifest as { catalogs?: unknown } | null)?.catalogs;
   if (!Array.isArray(catalogs)) return [];
 
-  const entries: Array<{ type: string; id: string }> = [];
+  const entries: Array<{ type: string; id: string; extraParams: Record<string, string> }> = [];
   for (const entry of catalogs) {
     const catalog = entry as {
       type?: unknown;
