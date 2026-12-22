@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { resolveMedia, ResolveError } from './resolve';
-import { tvCatalogIds, addonCatalogEntries, metasToChannels, pickStream, pickStreams, isBlockedUrl } from './pengu';
+import { tvCatalogIds, addonCatalogEntries, flixnestCatalogEntries, metasToChannels, pickStream, pickStreams, isBlockedUrl } from './pengu';
 
 interface StreamResponse {
   success: boolean;
