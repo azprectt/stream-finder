@@ -68,6 +68,7 @@ interface LiveChannel {
   language?: string;
   languages?: string[];
   source?: 'pengu' | 'highfly' | 'free-tv' | 'iptv-org';
+  catalogType?: string;
 }
 
 interface EpgProgram {
@@ -410,10 +411,12 @@ useEffect(() => {
             language?: string;
             languages?: string[];
             source?: 'pengu' | 'highfly';
+            catalogType?: string;
           }) => ({
             title: ch.title,
             url: `${ch.source === 'highfly' ? 'highfly-tv' : 'pengu-tv'}:${ch.id}`,
             id: ch.id,
+            catalogType: ch.catalogType || 'tv',
             image: ch.image,
             country: ch.country,
             language: ch.language,
@@ -542,6 +545,8 @@ useEffect(() => {
     const seenUrls = new Set<string>();
 
     const dedupedChannels = languageFilteredChannels.filter(channel => {
+      // Highfly catalog entries are preserved without title-prefix or URL deduplication.
+      if (channel.source === 'highfly') return true;
       if (hasHiddenChannelPrefix(channel.title)) return false;
       if (seenUrls.has(channel.url)) return false;
 
@@ -1182,7 +1187,7 @@ useEffect(() => {
                     if ((channel.source === 'pengu' || channel.source === 'highfly') && channel.id) {
                       try {
                         const res = await fetch(
-                          `/api/tv/stream?id=${encodeURIComponent(channel.id)}&source=${channel.source}`
+                          `/api/tv/stream?id=${encodeURIComponent(channel.id)}&source=${channel.source}&type=${encodeURIComponent(channel.catalogType || 'tv')}`
                         );
                         const data = await res.json();
                         if (!res.ok || !data.url) throw new Error(data.error || 'No stream');
