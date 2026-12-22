@@ -124,40 +124,58 @@ export function createApp() {
       return c.json({ programmes: {} }, 502);
     }
   });
-  // Pengu live channels: manifest -> TV catalogs -> channel list (streams are looked up on click)
-  app.get('/api/tv/channels', async (c) => {
+  // Load channel/event catalogs from the configured live TV addons.
+  const loadTvAddonChannels = async (base: string | null, provider: 'pengu' | 'highfly') => {
+    if (!base) return [];
     try {
-      const base = penguBase();
-      if (!base) return c.json({ channels: [], success: false, error: 'Pengu manifest is not configured' }, 503);
       const manifestRes = await fetch(`${base}/manifest.json`, { signal: AbortSignal.timeout(10000) });
-      if (!manifestRes.ok) return c.json({ channels: [], success: false });
+      if (!manifestRes.ok) return [];
 
       const catalogIds = tvCatalogIds(await manifestRes.json());
       const catalogs = await Promise.all(
         catalogIds.map((id) =>
           fetch(`${base}/catalog/tv/${encodeURIComponent(id)}.json`, { signal: AbortSignal.timeout(10000) })
-            .then((r) => (r.ok ? r.json() : null))
+            .then((response) => response.ok ? response.json() : null)
             .catch(() => null)
         )
       );
 
       const seen = new Set<string>();
-      const channels = catalogs
+      return catalogs
         .flatMap((data) => metasToChannels(data))
-        .filter((ch) => !seen.has(ch.id) && !!seen.add(ch.id));
-      return c.json({ channels, success: true });
+        .filter((channel) => !seen.has(channel.id) && !!seen.add(channel.id))
+        .map((channel) => ({ ...channel, source: provider }));
     } catch (err) {
-      console.error('TV channels error:', err);
-      return c.json({ channels: [], success: false });
+      console.warn(`${provider} TV catalog request failed:`, err);
+      return [];
     }
+  };
+
+  app.get('/api/tv/channels', async (c) => {
+    const [penguChannels, highflyChannels] = await Promise.all([
+      loadTvAddonChannels(penguBase(), 'pengu'),
+      loadTvAddonChannels(highflyBase(), 'highfly')
+    ]);
+    const channels = [...penguChannels, ...highflyChannels];
+    const success = Boolean(penguBase() || highflyBase());
+    return c.json({ channels, success });
   });
 
-  // Playable stream for one Pengu live channel
+  // Resolve a channel/event through the addon that supplied its catalog entry.
   app.get('/api/tv/stream', async (c) => {
     const id = c.req.query('id');
+    const source = c.req.query('source') || 'pengu';
     if (!id || !/^[^\s/?#\\]{1,200}$/.test(id)) return c.json({ error: 'Invalid channel id' }, 400);
+
+    const base = source === 'highfly'
+      ? highflyBase()
+      : source === 'pengu'
+        ? penguBase()
+        : null;
+    if (!base) return c.json({ error: 'Unknown or unconfigured TV source' }, 400);
+
     try {
-      const res = await fetch(`${penguBase()}/stream/tv/${encodeURIComponent(id)}.json`, {
+      const res = await fetch(`${base}/stream/tv/${encodeURIComponent(id)}.json`, {
         signal: AbortSignal.timeout(15000)
       });
       if (!res.ok) return c.json({ error: 'No stream for that channel' }, 404);
@@ -165,7 +183,7 @@ export function createApp() {
       if (!stream) return c.json({ error: 'No playable stream for that channel' }, 404);
       return c.json({ ...stream, success: true });
     } catch (err) {
-      console.error('TV stream error:', err);
+      console.error(`${source} TV stream error:`, err);
       return c.json({ error: 'Failed to load channel' }, 502);
     }
   });
@@ -188,7 +206,7 @@ export function createApp() {
       sources: [
         ...(penguBase() ? ['Pengu'] : []),
         ...(cncverseBase() ? ['CNCVerse'] : []),
-        ...(highflyBase() ? ['Highfly'] : [])
+        ...(highflyBase() ? ['Highfly Sports'] : [])
       ],
       success: true
     });
@@ -257,8 +275,7 @@ export function createApp() {
 
       const manifestSources = [
         { name: 'Pengu', baseUrl: penguBase() },
-        { name: 'CNCVerse', baseUrl: cncverseBase() },
-        { name: 'Highfly', baseUrl: highflyBase() }
+        { name: 'CNCVerse', baseUrl: cncverseBase() }
       ].filter((source): source is { name: string; baseUrl: string } => Boolean(source.baseUrl));
 
       const manifestId = manifestImdbId || id;
