@@ -11,6 +11,7 @@ export interface TvChannel {
 }
 
 export interface PlayableStream {
+  [key: string]: unknown;
   url: string;
   isIframe: boolean;
 }
@@ -35,14 +36,18 @@ export function tvCatalogIds(manifest: unknown): string[] {
   return ids;
 }
 
-/** Return every catalog with a usable type and ID, including catalogs with required extras. */
-export function addonCatalogEntries(manifest: unknown): Array<{ type: string; id: string }> {
+/** Return catalogs with safe default values for their declared extra parameters. */
+export function addonCatalogEntries(manifest: unknown): Array<{ type: string; id: string; extraParams: Record<string, string> }> {
   const catalogs = (manifest as { catalogs?: unknown } | null)?.catalogs;
   if (!Array.isArray(catalogs)) return [];
 
   const entries: Array<{ type: string; id: string }> = [];
   for (const entry of catalogs) {
-    const catalog = entry as { type?: unknown; id?: unknown } | null;
+    const catalog = entry as {
+      type?: unknown;
+      id?: unknown;
+      extra?: Array<{ name?: unknown; isRequired?: unknown; options?: unknown }>;
+    } | null;
     if (
       !catalog ||
       typeof catalog.type !== 'string' ||
@@ -51,7 +56,22 @@ export function addonCatalogEntries(manifest: unknown): Array<{ type: string; id
       !catalog.id.trim()
     ) continue;
 
-    entries.push({ type: catalog.type, id: catalog.id.trim() });
+    const extraParams: Record<string, string> = {};
+    let missingRequiredExtra = false;
+    for (const extra of Array.isArray(catalog.extra) ? catalog.extra : []) {
+      if (!extra || typeof extra.name !== 'string' || !extra.name.trim()) continue;
+      const options = Array.isArray(extra.options) ? extra.options : [];
+      const firstOption = options.find((option) => typeof option === 'string' || typeof option === 'number');
+      if (firstOption !== undefined) {
+        extraParams[extra.name] = String(firstOption);
+      } else if (extra.isRequired === true) {
+        missingRequiredExtra = true;
+        break;
+      }
+    }
+    // A required field with no advertised choices cannot be populated automatically.
+    if (missingRequiredExtra) continue;
+    entries.push({ type: catalog.type, id: catalog.id.trim(), extraParams });
   }
   return entries;
 }
@@ -93,15 +113,31 @@ export function pickStream(data: unknown): PlayableStream | null {
   const streams = (data as { streams?: unknown } | null)?.streams;
   if (!Array.isArray(streams)) return null;
 
-  let best: { url: string; rank: number } | null = null;
+  let best: { stream: Record<string, unknown>; url: string; rank: number } | null = null;
   for (const entry of streams) {
-    const s = entry as { url?: unknown; externalUrl?: unknown } | null;
-    const url = [s?.url, s?.externalUrl].find((u): u is string => typeof u === 'string' && u !== '');
-    if (!url || !/^https?:\/\//i.test(url)) continue;
+    if (!entry || typeof entry !== 'object') continue;
+    const stream = entry as Record<string, unknown>;
+    const url = [stream.url, stream.externalUrl].find(
+      (value): value is string => typeof value === 'string' && value.trim() !== ''
+    );
+    if (!url || !/^https?:\\/\\//i.test(url)) continue;
     if (isBlockedUrl(url) || /torrent|magnet/i.test(url)) continue;
 
-    const rank = /\.m3u8(?:[?#]|$)/i.test(url) ? 0 : url.includes('pengu.uk/play') ? 1 : 2;
-    if (!best || rank < best.rank) best = { url, rank };
+    const rank = /\\.m3u8(?:[?#]|$)/i.test(url)
+      ? 0
+      : /pengu\\.uk\\/play/i.test(url)
+        ? 1
+        : 2;
+    if (!best || rank < best.rank) best = { stream, url, rank };
   }
-  return best ? { url: best.url, isIframe: best.url.includes('pengu.uk/play') } : null;
+
+  if (!best) return null;
+  const explicitIframe = best.stream.isIframe;
+  const streamType = String(best.stream.type || '').toLowerCase();
+  const isIframe = typeof explicitIframe === 'boolean'
+    ? explicitIframe
+    : streamType === 'iframe' || /pengu\\.uk\\/play/i.test(best.url);
+
+  // Keep addon-provided metadata (headers, behavior hints, subtitles, etc.).
+  return { ...best.stream, url: best.url, isIframe } as PlayableStream;
 }
