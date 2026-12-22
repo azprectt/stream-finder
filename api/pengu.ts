@@ -36,12 +36,14 @@ export function tvCatalogIds(manifest: unknown): string[] {
   return ids;
 }
 
-/** Return catalogs with safe default values for their declared extra parameters. */
+/** Expand declared catalog extras into their advertised option combinations. */
 export function addonCatalogEntries(manifest: unknown): Array<{ type: string; id: string; extraParams: Record<string, string> }> {
   const catalogs = (manifest as { catalogs?: unknown } | null)?.catalogs;
   if (!Array.isArray(catalogs)) return [];
 
   const entries: Array<{ type: string; id: string; extraParams: Record<string, string> }> = [];
+  const maxCombinationsPerCatalog = 64;
+
   for (const entry of catalogs) {
     const catalog = entry as {
       type?: unknown;
@@ -56,22 +58,43 @@ export function addonCatalogEntries(manifest: unknown): Array<{ type: string; id
       !catalog.id.trim()
     ) continue;
 
-    const extraParams: Record<string, string> = {};
+    let combinations: Record<string, string>[] = [{}];
     let missingRequiredExtra = false;
+
     for (const extra of Array.isArray(catalog.extra) ? catalog.extra : []) {
       if (!extra || typeof extra.name !== 'string' || !extra.name.trim()) continue;
-      const options = Array.isArray(extra.options) ? extra.options : [];
-      const firstOption = options.find((option) => typeof option === 'string' || typeof option === 'number');
-      if (firstOption !== undefined) {
-        extraParams[extra.name] = String(firstOption);
-      } else if (extra.isRequired === true) {
-        missingRequiredExtra = true;
-        break;
+      const options = Array.isArray(extra.options)
+        ? [...new Set(extra.options
+            .filter((option): option is string | number =>
+              (typeof option === 'string' && option.trim() !== '') ||
+              (typeof option === 'number' && Number.isFinite(option)))
+            .map(String))]
+        : [];
+
+      if (options.length === 0) {
+        if (extra.isRequired === true) {
+          missingRequiredExtra = true;
+          break;
+        }
+        continue;
       }
+
+      const expanded: Record<string, string>[] = [];
+      for (const combination of combinations) {
+        for (const option of options) {
+          expanded.push({ ...combination, [extra.name]: option });
+          if (expanded.length >= maxCombinationsPerCatalog) break;
+        }
+        if (expanded.length >= maxCombinationsPerCatalog) break;
+      }
+      combinations = expanded;
     }
-    // A required field with no advertised choices cannot be populated automatically.
+
+    // A required field with no advertised choices cannot be queried safely.
     if (missingRequiredExtra) continue;
-    entries.push({ type: catalog.type, id: catalog.id.trim(), extraParams });
+    for (const extraParams of combinations) {
+      entries.push({ type: catalog.type, id: catalog.id.trim(), extraParams });
+    }
   }
   return entries;
 }
@@ -106,38 +129,64 @@ export function metasToChannels(data: unknown, catalogType = 'tv'): TvChannel[] 
 }
 
 /**
- * Pick the best playable stream from /stream/tv/<id>.json.
- * Prefers HLS, then Pengu play links, then other direct http(s) URLs. Never FrameXTV, torrents or magnets.
+ * Return every browser-playable stream, ranked by preference.
+ * HTTP(S) is required by the browser player; protocol-relative URLs are normalized to HTTPS.
  */
-export function pickStream(data: unknown): PlayableStream | null {
+export function pickStreams(data: unknown): PlayableStream[] {
   const streams = (data as { streams?: unknown } | null)?.streams;
-  if (!Array.isArray(streams)) return null;
+  if (!Array.isArray(streams)) return [];
 
-  let best: { stream: Record<string, unknown>; url: string; rank: number } | null = null;
-  for (const entry of streams) {
+  const candidates: Array<{ result: PlayableStream; rank: number; index: number }> = [];
+  const seen = new Set<string>();
+
+  for (let index = 0; index < streams.length; index += 1) {
+    const entry = streams[index];
     if (!entry || typeof entry !== 'object') continue;
     const stream = entry as Record<string, unknown>;
-    const url = [stream.url, stream.externalUrl].find(
+    const rawUrl = [stream.url, stream.externalUrl].find(
       (value): value is string => typeof value === 'string' && value.trim() !== ''
     );
-    if (!url || !/^https?:\/\//i.test(url)) continue;
+    if (!rawUrl) continue;
+
+    const trimmedUrl = rawUrl.trim();
+    const url = trimmedUrl.startsWith('//') ? `https:${trimmedUrl}` : trimmedUrl;
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      continue;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
     if (isBlockedUrl(url) || /torrent|magnet/i.test(url)) continue;
+
+    const key = url;
+    if (seen.has(key)) continue;
+    seen.add(key);
 
     const rank = /\.m3u8(?:[?#]|$)/i.test(url)
       ? 0
       : /pengu\.uk\/play/i.test(url)
         ? 1
         : 2;
-    if (!best || rank < best.rank) best = { stream, url, rank };
+    const explicitIframe = stream.isIframe;
+    const streamType = String(stream.type || '').toLowerCase();
+    const isIframe = typeof explicitIframe === 'boolean'
+      ? explicitIframe
+      : streamType === 'iframe' || /pengu\.uk\/play/i.test(url);
+
+    candidates.push({
+      result: { ...stream, url, isIframe } as PlayableStream,
+      rank,
+      index
+    });
   }
 
-  if (!best) return null;
-  const explicitIframe = best.stream.isIframe;
-  const streamType = String(best.stream.type || '').toLowerCase();
-  const isIframe = typeof explicitIframe === 'boolean'
-    ? explicitIframe
-    : streamType === 'iframe' || /pengu\.uk\/play/i.test(best.url);
+  return candidates
+    .sort((left, right) => left.rank - right.rank || left.index - right.index)
+    .map((candidate) => candidate.result);
+}
 
-  // Keep addon-provided metadata (headers, behavior hints, subtitles, etc.).
-  return { ...best.stream, url: best.url, isIframe } as PlayableStream;
+/** Backwards-compatible single-stream helper for existing callers. */
+export function pickStream(data: unknown): PlayableStream | null {
+  return pickStreams(data)[0] ?? null;
 }
