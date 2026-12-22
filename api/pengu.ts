@@ -120,12 +120,12 @@ export function pickStream(data: unknown): PlayableStream | null {
     const url = [stream.url, stream.externalUrl].find(
       (value): value is string => typeof value === 'string' && value.trim() !== ''
     );
-    if (!url || !/^https?:\\/\\//i.test(url)) continue;
+    if (!url || !/^https?:\/\//i.test(url)) continue;
     if (isBlockedUrl(url) || /torrent|magnet/i.test(url)) continue;
 
-    const rank = /\\.m3u8(?:[?#]|$)/i.test(url)
+    const rank = /\.m3u8(?:[?#]|$)/i.test(url)
       ? 0
-      : /pengu\\.uk\\/play/i.test(url)
+      : /pengu\.uk\/play/i.test(url)
         ? 1
         : 2;
     if (!best || rank < best.rank) best = { stream, url, rank };
@@ -136,7 +136,7 @@ export function pickStream(data: unknown): PlayableStream | null {
   const streamType = String(best.stream.type || '').toLowerCase();
   const isIframe = typeof explicitIframe === 'boolean'
     ? explicitIframe
-    : streamType === 'iframe' || /pengu\\.uk\\/play/i.test(best.url);
+    : streamType === 'iframe' || /pengu\.uk\/play/i.test(best.url);
 
   // Keep addon-provided metadata (headers, behavior hints, subtitles, etc.).
   return { ...best.stream, url: best.url, isIframe } as PlayableStream;
