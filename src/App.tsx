@@ -64,6 +64,9 @@ interface LiveChannel {
   id?: string;
   tvgId?: string;
   group?: string;
+  country?: string;
+  language?: string;
+  languages?: string[];
   source?: 'pengu' | 'free-tv' | 'iptv-org';
 }
 
@@ -385,10 +388,19 @@ useEffect(() => {
 
     const penguLiveChannels: LiveChannel[] =
       penguResult.status === 'fulfilled'
-        ? (penguResult.value.channels || []).map((ch: { id: string; title: string }) => ({
+        ? (penguResult.value.channels || []).map((ch: {
+            id: string;
+            title: string;
+            country?: string;
+            language?: string;
+            languages?: string[];
+          }) => ({
             title: ch.title,
             url: `pengu-tv:${ch.id}`,
             id: ch.id,
+            country: ch.country,
+            language: ch.language,
+            languages: ch.languages,
             source: 'pengu'
           }))
         : [];
@@ -403,9 +415,9 @@ useEffect(() => {
       ...penguLiveChannels
     ];
 
-    // Keep English channels from English-speaking countries and Russian-language
-    // channels. IPTV-org metadata supplies language and country codes for all
-    // sources when their tvg-id or channel name matches.
+    // Keep only English-language channels from English-speaking countries,
+    // plus Russian-language channels. Match IPTV-org metadata by ID, primary
+    // name, or alternate names so playlist naming differences do not bypass it.
     const englishSpeakingCountries = new Set([
       'ai', 'ag', 'au', 'bs', 'bb', 'bz', 'bm', 'bw', 'vg', 'ca', 'ky',
       'dm', 'fj', 'gm', 'gh', 'gd', 'gu', 'gy', 'in', 'ie', 'jm', 'ke',
@@ -414,36 +426,52 @@ useEffect(() => {
       'sc', 'sl', 'sg', 'sb', 'za', 'ss', 'sz', 'tz', 'to', 'tt', 'tv',
       'ug', 'gb', 'us', 'vu', 'zm', 'zw'
     ]);
-    const channelMetadata = channelMetadataResult.status === 'fulfilled'
-      ? channelMetadataResult.value as Array<{
-          id?: string;
-          name?: string;
-          country?: string;
-          languages?: string[];
-        }>
+    type ChannelMetadata = {
+      id?: string;
+      name?: string;
+      alt_names?: string[];
+      country?: string;
+      languages?: string[] | string;
+    };
+    const channelMetadata: ChannelMetadata[] = channelMetadataResult.status === 'fulfilled'
+      ? (Array.isArray(channelMetadataResult.value)
+          ? channelMetadataResult.value
+          : channelMetadataResult.value?.channels || [])
       : [];
-    const metadataById = new Map(
-      channelMetadata.filter(meta => meta.id).map(meta => [meta.id!.toLowerCase(), meta])
-    );
     const normalizeChannelName = (name: string) =>
-      name.toLowerCase().replace(/[^a-z0-9]+/g, '');
-    const metadataByName = new Map(
-      channelMetadata.filter(meta => meta.name).map(meta => [normalizeChannelName(meta.name!), meta])
-    );
+      name.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '')
+        .toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const metadataById = new Map<string, ChannelMetadata>();
+    const metadataByName = new Map<string, ChannelMetadata>();
+
+    channelMetadata.forEach(meta => {
+      if (meta.id) metadataById.set(meta.id.toLowerCase(), meta);
+      [meta.name, ...(meta.alt_names || [])].filter(Boolean).forEach(name => {
+        const normalized = normalizeChannelName(name as string);
+        if (normalized && !metadataByName.has(normalized)) {
+          metadataByName.set(normalized, meta);
+        }
+      });
+    });
 
     const languageFilteredChannels = allChannels.filter(channel => {
       const metadata = (channel.tvgId
         ? metadataById.get(channel.tvgId.toLowerCase())
         : undefined) || metadataByName.get(normalizeChannelName(channel.title));
 
-      if (!metadata || !Array.isArray(metadata.languages)) return false;
+      const rawLanguages = channel.languages || metadata?.languages ||
+        (channel.language ? [channel.language] : []);
+      const languages = (Array.isArray(rawLanguages) ? rawLanguages : [rawLanguages])
+        .map(language => String(language).toLowerCase());
+      const country = (channel.country || metadata?.country || '').toLowerCase();
 
-      const languages = metadata.languages.map(language => language.toLowerCase());
-      const isRussian = languages.includes('rus');
+      const isRussian = languages.some(language =>
+        language === 'rus' || language === 'ru' || language.startsWith('rus-')
+      );
       const isEnglishFromAllowedCountry =
-        languages.includes('eng') &&
-        !!metadata.country &&
-        englishSpeakingCountries.has(metadata.country.toLowerCase());
+        languages.some(language =>
+          language === 'eng' || language === 'en' || language.startsWith('eng-')
+        ) && englishSpeakingCountries.has(country);
 
       return isRussian || isEnglishFromAllowedCountry;
     });
