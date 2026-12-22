@@ -212,10 +212,10 @@ export function createApp() {
       });
       if (!res.ok) return c.json({ error: 'No stream for that channel' }, 404);
       const streamData = await res.json();
-      if (source === 'flixnest') {
+      if (source === 'flixnest' || source === 'pengu') {
         const streams = pickStreams(streamData);
         if (streams.length === 0) return c.json({ error: 'No playable stream for that channel' }, 404);
-        // Keep the preferred stream at the top level and expose FlixNest alternatives.
+        // Keep the preferred stream at the top level and expose provider alternatives.
         return c.json({ ...streams[0], streams, success: true });
       }
 
