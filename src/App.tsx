@@ -108,11 +108,6 @@ interface TMDBResult {
   external_ids?: { imdb_id?: string };
 }
 
-const MANIFEST_URLS = [
-  'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D/manifest.json',
-  'https://cncverse.dpdns.org/u/p_aea9adv2j73xlu/manifest.json'
-];
-
 async function findStreams(query: Query): Promise<Stream[] | null> {
   // Handle anime with dedicated sources
   if (query.type === 'anime') {
@@ -159,92 +154,6 @@ async function findStreams(query: Query): Promise<Stream[] | null> {
     console.error('Stream search error:', err);
   }
   return null;
-}
-
-async function findStreamsOld(query: Query): Promise<Stream[] | null> {
-  // Handle anime separately with multiple sources
-  if (query.type === 'anime') {
-    const id = query.id;
-    const episode = query.episode || 1;
-    
-    // Create multiple anime sources
-    const streams: Stream[] = [];
-    
-    // anisrc.ru with responsive container and customization
-    const anisrcUrl = `https://anisrc.ru/embed/anime/${id}/${episode}?autoplay=0&autonext=1&theme=ocean`;
-    streams.push({
-      title: `Anime - AniSrc (SUB)`,
-      url: anisrcUrl,
-      isIframe: true,
-      type: 'anime',
-      quality: 'SUB'
-    });
-    
-    // anisrc.ru DUB version
-    const anisrcDubUrl = `https://anisrc.ru/embed/anime/${id}/${episode}-dub?autoplay=0&autonext=1&theme=ocean`;
-    streams.push({
-      title: `Anime - AniSrc (DUB)`,
-      url: anisrcDubUrl,
-      isIframe: true,
-      type: 'anime',
-      quality: 'DUB'
-    });
-    
-    // FMOV as backup
-    const fmovUrl = `https://fmov.my/embed/anime/${id}/${query.season || 1}/${episode}`;
-    streams.push({
-      title: `Anime - FMOV`,
-      url: fmovUrl,
-      isIframe: true,
-      type: 'anime'
-    });
-    
-    return streams;
-  }
-
-  let id = query.id;
-  if (!id.startsWith('tt')) {
-    id = `tt${id}`;
-  }
-
-  let endpoint = `/stream/movie/${id}.json`;
-  if (query.type === 'series') {
-    endpoint = `/stream/series/${id}:${query.season}:${query.episode}.json`;
-  }
-
-  // Direct API calls to streaming sources
-  const MANIFEST_URLS = [
-    'https://pengu.uk/%7B%22auth_token%22%3A%2246UZ76T76tmn5aSNZp9kzDXYtyn89Fh_2JvExlgiZtI%22%7D',
-    'https://cncverse.dpdns.org/u/p_aea9adv2j73xlu',
-    'https://st.111477.xyz/config/aHR0cHM6Ly9hLjExMTQ3Ny54eXov',
-    'https://hdhub.thevolecitor.qzz.io/eyJ0b3Jib3giOiJ1bnNldCIsInF1YWxpdGllcyI6IjIxNjBwLDEwODBwLDcyMHAiLCJzb3J0IjoiZGVzYyIsImNhdGFsb2dzIjoiIn0'
-  ];
-  
-  try {
-    const promises = MANIFEST_URLS.map(url =>
-      fetch(`${url}${endpoint}`)
-        .then(r => r.ok ? r.json() : null)
-        .then(data => data?.streams || [])
-        .catch(() => [])
-    );
-    
-    const results = await Promise.all(promises);
-    let allStreams = results.flat();
-
-    // Filter out sports/TV streams for movies (not series)
-    if (query.type === 'movie') {
-      const sportsKeywords = ['⚽', '🏀', '🎾', '⚾', '🏈', '🎯', '🎱', '🏒', '🥊', 'sports', 'espn', 'nfl', 'nba', 'premier', 'bundesliga', 'champions', 'laliga', 'serie', 'ligue', 'mls'];
-      allStreams = allStreams.filter(stream => {
-        const title = (stream.title || stream.name || '').toLowerCase();
-        return !sportsKeywords.some(keyword => title.includes(keyword));
-      });
-    }
-
-    return allStreams.length > 0 ? allStreams : null;
-  } catch (err) {
-    console.error('Stream search error:', err);
-    return null;
-  }
 }
 
 // IMDb IDs use the tt prefix; numeric movie/series IDs are TMDB IDs.
