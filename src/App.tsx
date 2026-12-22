@@ -76,6 +76,10 @@ interface EpgProgram {
 const isEventChannel = (title: string) =>
   /\bvs\.?\b|\bversus\b|\s@\s/i.test(title);
 
+// Hide channels whose names are prefixed with TV or clock emojis.
+const hasHiddenChannelPrefix = (title: string) =>
+  /^\\s*(?:📺|[\\u{1F550}-\\u{1F567}]|⏰|⌚|⏱️?|⏲️?|🕰️?|⏳|⌛)/u.test(title);
+
 const isSportsProgram = (title: string) =>
   /\b(nba|wnba|nfl|mlb|nhl|ncaa|ufc|fifa|mls|premier league|champions league|basketball|football|baseball|hockey|soccer|tennis|golf|boxing|racing|motorsport)\b/i.test(title);
 
@@ -405,6 +409,7 @@ useEffect(() => {
     const seenTitles = new Set<string>();
 
     const dedupedChannels = allChannels.filter(channel => {
+      if (hasHiddenChannelPrefix(channel.title)) return false;
       if (genericNames.has(channel.title)) return false;
 
       if (seenUrls.has(channel.url) || seenTitles.has(channel.title)) {
