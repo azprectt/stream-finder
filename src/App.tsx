@@ -331,13 +331,23 @@ export default function App() {
   // Load live TV channels from all three sources
 useEffect(() => {
   const loadLiveChannels = async () => {
-    const [gitResult, penguResult, iptvResult, epgResult, channelMetadataResult] = await Promise.allSettled([
-      fetch('https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8').then(r => r.text()),
+    const [gitResult, penguResult, iptvResult, epgResult, channelMetadataResult, feedMetadataResult] = await Promise.allSettled([
+      fetch('https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8').then(r => {
+        if (!r.ok) throw new Error('Free-TV playlist request failed');
+        return r.text();
+      }),
       fetch('/api/tv/channels').then(r => r.json()),
-      fetch('https://iptv-org.github.io/iptv/index.m3u').then(r => r.text()),
+      fetch('https://iptv-org.github.io/iptv/index.m3u').then(r => {
+        if (!r.ok) throw new Error('IPTV-org playlist request failed');
+        return r.text();
+      }),
       fetch('/api/epg/current').then(r => r.json()),
       fetch('https://iptv-org.github.io/api/channels.json').then(r => {
         if (!r.ok) throw new Error('Channel metadata request failed');
+        return r.json();
+      }),
+      fetch('https://iptv-org.github.io/api/feeds.json').then(r => {
+        if (!r.ok) throw new Error('Feed metadata request failed');
         return r.json();
       })
     ]);
@@ -355,6 +365,8 @@ useEffect(() => {
         const idMatch = line.match(/tvg-id="([^"]+)"/);
         const logoMatch = line.match(/tvg-logo="([^"]+)"/);
         const groupMatch = line.match(/group-title="([^"]+)"/);
+        const countryMatch = line.match(/tvg-country="([^"]+)"/i);
+        const languageMatch = line.match(/tvg-language="([^"]+)"/i);
         const channelMatch = line.match(/,(.+)$/);
 
         const title = nameMatch?.[1] || channelMatch?.[1] || 'Stream';
@@ -367,6 +379,8 @@ useEffect(() => {
             tvgId: idMatch?.[1],
             image: logoMatch?.[1],
             group: groupMatch?.[1] || 'Other',
+            country: countryMatch?.[1],
+            language: languageMatch?.[1],
             source
           });
           i++;
@@ -415,9 +429,9 @@ useEffect(() => {
       ...penguLiveChannels
     ];
 
-    // Keep only English-language channels from English-speaking countries,
-    // plus Russian-language channels. Match IPTV-org metadata by ID, primary
-    // name, or alternate names so playlist naming differences do not bypass it.
+    // IPTV-org stores broadcast languages on FEEDS, not CHANNELS.
+    // Join each playlist channel to its channel metadata and then to the
+    // channel's feeds to identify English and Russian broadcasts correctly.
     const englishSpeakingCountries = new Set([
       'ai', 'ag', 'au', 'bs', 'bb', 'bz', 'bm', 'bw', 'vg', 'ca', 'ky',
       'dm', 'fj', 'gm', 'gh', 'gd', 'gu', 'gy', 'in', 'ie', 'jm', 'ke',
@@ -431,18 +445,26 @@ useEffect(() => {
       name?: string;
       alt_names?: string[];
       country?: string;
-      languages?: string[] | string;
     };
-    const channelMetadata: ChannelMetadata[] = channelMetadataResult.status === 'fulfilled'
-      ? (Array.isArray(channelMetadataResult.value)
-          ? channelMetadataResult.value
-          : channelMetadataResult.value?.channels || [])
-      : [];
+    type FeedMetadata = {
+      channel?: string;
+      languages?: string[];
+    };
+    const channelMetadata: ChannelMetadata[] =
+      channelMetadataResult.status === 'fulfilled' && Array.isArray(channelMetadataResult.value)
+        ? channelMetadataResult.value
+        : [];
+    const feedMetadata: FeedMetadata[] =
+      feedMetadataResult.status === 'fulfilled' && Array.isArray(feedMetadataResult.value)
+        ? feedMetadataResult.value
+        : [];
+
     const normalizeChannelName = (name: string) =>
-      name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+      name.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '')
         .toLowerCase().replace(/[^a-z0-9]+/g, '');
     const metadataById = new Map<string, ChannelMetadata>();
     const metadataByName = new Map<string, ChannelMetadata>();
+    const feedLanguagesByChannel = new Map<string, Set<string>>();
 
     channelMetadata.forEach(meta => {
       if (meta.id) metadataById.set(meta.id.toLowerCase(), meta);
@@ -454,31 +476,47 @@ useEffect(() => {
       });
     });
 
+    feedMetadata.forEach(feed => {
+      if (!feed.channel) return;
+      const channelId = feed.channel.toLowerCase();
+      const languages = feedLanguagesByChannel.get(channelId) || new Set<string>();
+      (feed.languages || []).forEach(language => languages.add(language.toLowerCase()));
+      feedLanguagesByChannel.set(channelId, languages);
+    });
+
     const languageFilteredChannels = allChannels.filter(channel => {
       const metadata = (channel.tvgId
         ? metadataById.get(channel.tvgId.toLowerCase())
         : undefined) || metadataByName.get(normalizeChannelName(channel.title));
 
-      const directLanguages = [
-        ...(channel.languages || []),
-        ...(channel.language ? [channel.language] : [])
-      ];
-      const metadataLanguages = metadata?.languages
-        ? (Array.isArray(metadata.languages) ? metadata.languages : [metadata.languages])
-        : [];
-      const languages = [...directLanguages, ...metadataLanguages]
-        .map(language => String(language).toLowerCase());
+      const languages = new Set<string>();
+      (channel.languages || []).forEach(language => languages.add(language.toLowerCase()));
+      if (channel.language) languages.add(channel.language.toLowerCase());
+      if (metadata?.id) {
+        (feedLanguagesByChannel.get(metadata.id.toLowerCase()) || new Set<string>())
+          .forEach(language => languages.add(language));
+      }
+      if (channel.tvgId) {
+        (feedLanguagesByChannel.get(channel.tvgId.toLowerCase()) || new Set<string>())
+          .forEach(language => languages.add(language));
+      }
+
       const country = (channel.country || metadata?.country || '').toLowerCase();
+      const hasEnglishLanguage = languages.has('eng') || languages.has('en');
+      const hasRussianLanguage = languages.has('rus') || languages.has('ru');
 
-      const isRussian = languages.some(language =>
-        language === 'rus' || language === 'ru' || language.startsWith('rus-')
-      );
-      const isEnglishFromAllowedCountry =
-        languages.some(language =>
-          language === 'eng' || language === 'en' || language.startsWith('eng-')
-        ) && englishSpeakingCountries.has(country);
+      // Use country only as a fallback when no feed/language metadata exists.
+      // Do not relabel a known French/Spanish/etc. feed as English just because
+      // it is broadcast from an English-speaking country.
+      const hasNoLanguageMetadata = languages.size === 0;
+      const isEnglish =
+        hasEnglishLanguage ||
+        (hasNoLanguageMetadata && englishSpeakingCountries.has(country));
+      const isRussian =
+        hasRussianLanguage ||
+        (hasNoLanguageMetadata && country === 'ru');
 
-      return isRussian || isEnglishFromAllowedCountry;
+      return isRussian || (isEnglish && englishSpeakingCountries.has(country));
     });
 
     const genericNames = new Set([
