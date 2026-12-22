@@ -1192,7 +1192,7 @@ useEffect(() => {
                         );
                         const data = await res.json();
                         if (!res.ok || !data.url) throw new Error(data.error || 'No stream');
-                        const alternatives: Stream[] = Array.isArray(data.streams)
+                        const alternatives: Stream[] = Array.isArray(data.streams) && data.streams.length > 0
                           ? data.streams.map((stream: Stream, index: number) => ({
                               ...stream,
                               title: stream.title || stream.name || `${channel.title} · Source ${index + 1}`,
