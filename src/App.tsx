@@ -328,11 +328,15 @@ export default function App() {
   // Load live TV channels from all three sources
 useEffect(() => {
   const loadLiveChannels = async () => {
-    const [gitResult, penguResult, iptvResult, epgResult] = await Promise.allSettled([
+    const [gitResult, penguResult, iptvResult, epgResult, channelMetadataResult] = await Promise.allSettled([
       fetch('https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8').then(r => r.text()),
       fetch('/api/tv/channels').then(r => r.json()),
       fetch('https://iptv-org.github.io/iptv/index.m3u').then(r => r.text()),
-      fetch('/api/epg/current').then(r => r.json())
+      fetch('/api/epg/current').then(r => r.json()),
+      fetch('https://iptv-org.github.io/api/channels.json').then(r => {
+        if (!r.ok) throw new Error('Channel metadata request failed');
+        return r.json();
+      })
     ]);
 
     const parseM3U = (text: string, source: 'free-tv' | 'iptv-org'): LiveChannel[] => {
@@ -399,6 +403,51 @@ useEffect(() => {
       ...penguLiveChannels
     ];
 
+    // Keep English channels from English-speaking countries and Russian-language
+    // channels. IPTV-org metadata supplies language and country codes for all
+    // sources when their tvg-id or channel name matches.
+    const englishSpeakingCountries = new Set([
+      'ai', 'ag', 'au', 'bs', 'bb', 'bz', 'bm', 'bw', 'vg', 'ca', 'ky',
+      'dm', 'fj', 'gm', 'gh', 'gd', 'gu', 'gy', 'in', 'ie', 'jm', 'ke',
+      'ki', 'ls', 'lr', 'mw', 'mt', 'mh', 'mu', 'fm', 'ms', 'na', 'nr',
+      'nz', 'ng', 'pk', 'pw', 'pg', 'ph', 'rw', 'kn', 'lc', 'vc', 'ws',
+      'sc', 'sl', 'sg', 'sb', 'za', 'ss', 'sz', 'tz', 'to', 'tt', 'tv',
+      'ug', 'gb', 'us', 'vu', 'zm', 'zw'
+    ]);
+    const channelMetadata = channelMetadataResult.status === 'fulfilled'
+      ? channelMetadataResult.value as Array<{
+          id?: string;
+          name?: string;
+          country?: string;
+          languages?: string[];
+        }>
+      : [];
+    const metadataById = new Map(
+      channelMetadata.filter(meta => meta.id).map(meta => [meta.id!.toLowerCase(), meta])
+    );
+    const normalizeChannelName = (name: string) =>
+      name.toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const metadataByName = new Map(
+      channelMetadata.filter(meta => meta.name).map(meta => [normalizeChannelName(meta.name!), meta])
+    );
+
+    const languageFilteredChannels = allChannels.filter(channel => {
+      const metadata = (channel.tvgId
+        ? metadataById.get(channel.tvgId.toLowerCase())
+        : undefined) || metadataByName.get(normalizeChannelName(channel.title));
+
+      if (!metadata || !Array.isArray(metadata.languages)) return false;
+
+      const languages = metadata.languages.map(language => language.toLowerCase());
+      const isRussian = languages.includes('rus');
+      const isEnglishFromAllowedCountry =
+        languages.includes('eng') &&
+        !!metadata.country &&
+        englishSpeakingCountries.has(metadata.country.toLowerCase());
+
+      return isRussian || isEnglishFromAllowedCountry;
+    });
+
     const genericNames = new Set([
       'General', 'Entertainment', 'News', 'Music', 'Movies',
       'Series', 'Sports', 'Documentary', 'Education',
@@ -408,7 +457,7 @@ useEffect(() => {
     const seenUrls = new Set<string>();
     const seenTitles = new Set<string>();
 
-    const dedupedChannels = allChannels.filter(channel => {
+    const dedupedChannels = languageFilteredChannels.filter(channel => {
       if (hasHiddenChannelPrefix(channel.title)) return false;
       if (genericNames.has(channel.title)) return false;
 
