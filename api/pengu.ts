@@ -36,8 +36,48 @@ export function tvCatalogIds(manifest: unknown): string[] {
   return ids;
 }
 
-/** Expand declared catalog extras into their advertised option combinations. */
+/** Existing Highfly catalog behavior. */
+/** Return catalogs with safe default values for their declared extra parameters. */
 export function addonCatalogEntries(manifest: unknown): Array<{ type: string; id: string; extraParams: Record<string, string> }> {
+  const catalogs = (manifest as { catalogs?: unknown } | null)?.catalogs;
+  if (!Array.isArray(catalogs)) return [];
+
+  const entries: Array<{ type: string; id: string; extraParams: Record<string, string> }> = [];
+  for (const entry of catalogs) {
+    const catalog = entry as {
+      type?: unknown;
+      id?: unknown;
+      extra?: Array<{ name?: unknown; isRequired?: unknown; options?: unknown }>;
+    } | null;
+    if (
+      !catalog ||
+      typeof catalog.type !== 'string' ||
+      !/^[a-z0-9_-]{1,40}$/i.test(catalog.type) ||
+      typeof catalog.id !== 'string' ||
+      !catalog.id.trim()
+    ) continue;
+
+    const extraParams: Record<string, string> = {};
+    let missingRequiredExtra = false;
+    for (const extra of Array.isArray(catalog.extra) ? catalog.extra : []) {
+      if (!extra || typeof extra.name !== 'string' || !extra.name.trim()) continue;
+      const options = Array.isArray(extra.options) ? extra.options : [];
+      const firstOption = options.find((option) => typeof option === 'string' || typeof option === 'number');
+      if (firstOption !== undefined) {
+        extraParams[extra.name] = String(firstOption);
+      } else if (extra.isRequired === true) {
+        missingRequiredExtra = true;
+        break;
+      }
+    }
+    if (missingRequiredExtra) continue;
+    entries.push({ type: catalog.type, id: catalog.id.trim(), extraParams });
+  }
+  return entries;
+}
+
+/** Expand FlixNest catalog extras into their advertised option combinations. */
+export function flixnestCatalogEntries(manifest: unknown): Array<{ type: string; id: string; extraParams: Record<string, string> }> {
   const catalogs = (manifest as { catalogs?: unknown } | null)?.catalogs;
   if (!Array.isArray(catalogs)) return [];
 
