@@ -484,7 +484,18 @@ useEffect(() => {
       feedLanguagesByChannel.set(channelId, languages);
     });
 
-    const languageFilteredChannels = allChannels.filter(channel => {
+    // Use IPTV-org's canonical channel name whenever its metadata matches.
+    const metadataMatchedChannels = allChannels.map(channel => {
+      const metadata = (channel.tvgId
+        ? metadataById.get(channel.tvgId.toLowerCase())
+        : undefined) || metadataByName.get(normalizeChannelName(channel.title));
+
+      return metadata?.name?.trim()
+        ? { ...channel, title: metadata.name.trim() }
+        : channel;
+    });
+
+    const languageFilteredChannels = metadataMatchedChannels.filter(channel => {
       const metadata = (channel.tvgId
         ? metadataById.get(channel.tvgId.toLowerCase())
         : undefined) || metadataByName.get(normalizeChannelName(channel.title));
@@ -519,25 +530,13 @@ useEffect(() => {
       return isRussian || (isEnglish && englishSpeakingCountries.has(country));
     });
 
-    const genericNames = new Set([
-      'General', 'Entertainment', 'News', 'Music', 'Movies',
-      'Series', 'Sports', 'Documentary', 'Education',
-      'Kids', 'Undefined', 'Unknown', 'Live', 'TV', 'Stream'
-    ]);
-
     const seenUrls = new Set<string>();
-    const seenTitles = new Set<string>();
 
     const dedupedChannels = languageFilteredChannels.filter(channel => {
       if (hasHiddenChannelPrefix(channel.title)) return false;
-      if (genericNames.has(channel.title)) return false;
-
-      if (seenUrls.has(channel.url) || seenTitles.has(channel.title)) {
-        return false;
-      }
+      if (seenUrls.has(channel.url)) return false;
 
       seenUrls.add(channel.url);
-      seenTitles.add(channel.title);
       return true;
     });
 
@@ -1138,11 +1137,6 @@ useEffect(() => {
   const title = channel.title.toLowerCase();
 
   if (!title.includes(tvSearchQuery.trim().toLowerCase())) return false;
-
-  // Keep real channels such as BBC News and Sky News; only collapse exact duplicates.
-  if (arr.findIndex(c => c.title.toLowerCase() === title) !== idx) {
-    return false;
-  }
 
   if (isEventChannel(channel.title)) {
     const programme = channel.tvgId
