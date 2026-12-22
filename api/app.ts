@@ -134,9 +134,11 @@ export function createApp() {
       if (!manifestRes.ok) return [];
 
       const manifest = await manifestRes.json();
-      const catalogEntries = provider !== 'pengu'
-        ? addonCatalogEntries(manifest)
-        : tvCatalogIds(manifest).map((id) => ({ type: 'tv', id }));
+      const catalogEntries = provider === 'flixnest'
+        ? flixnestCatalogEntries(manifest)
+        : provider === 'highfly'
+          ? addonCatalogEntries(manifest)
+          : tvCatalogIds(manifest).map((id) => ({ type: 'tv', id }));
 
       const catalogs = await Promise.all(
         catalogEntries.map(({ type, id, extraParams }) => {
@@ -155,11 +157,17 @@ export function createApp() {
       );
 
       // Preserve all Highfly catalog entries; Pengu keeps its existing ID deduplication.
-      const result = channels.filter((channel, index, all) =>
-        all.findIndex((item) =>
-          item.id === channel.id && item.catalogType === channel.catalogType
-        ) === index
-      );
+      const result = provider === 'pengu'
+        ? channels.filter((channel, index, all) =>
+            all.findIndex((item) => item.id === channel.id) === index
+          )
+        : provider === 'flixnest'
+          ? channels.filter((channel, index, all) =>
+              all.findIndex((item) =>
+                item.id === channel.id && item.catalogType === channel.catalogType
+              ) === index
+            )
+          : channels;
 
       return result.map((channel) => ({ ...channel, source: provider }));
     } catch (err) {
@@ -204,11 +212,16 @@ export function createApp() {
       });
       if (!res.ok) return c.json({ error: 'No stream for that channel' }, 404);
       const streamData = await res.json();
-      const streams = pickStreams(streamData);
-      if (streams.length === 0) return c.json({ error: 'No playable stream for that channel' }, 404);
-      // Keep the preferred stream at the top level for older clients and expose all
-      // alternatives so the UI can switch if the preferred source is offline.
-      return c.json({ ...streams[0], streams, success: true });
+      if (source === 'flixnest') {
+        const streams = pickStreams(streamData);
+        if (streams.length === 0) return c.json({ error: 'No playable stream for that channel' }, 404);
+        // Keep the preferred stream at the top level and expose FlixNest alternatives.
+        return c.json({ ...streams[0], streams, success: true });
+      }
+
+      const stream = pickStream(streamData);
+      if (!stream) return c.json({ error: 'No playable stream for that channel' }, 404);
+      return c.json({ ...stream, success: true });
     } catch (err) {
       console.error(`${source} TV stream error:`, err);
       return c.json({ error: 'Failed to load channel' }, 502);
