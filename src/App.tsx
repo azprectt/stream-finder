@@ -18,6 +18,7 @@ interface Stream {
   imdbID?: string;
   isIframe?: boolean;
   isPPVStream?: boolean;
+  [key: string]: unknown;
 }
 
 // Get manifest URLs from secure backend
@@ -1191,12 +1192,21 @@ useEffect(() => {
                         );
                         const data = await res.json();
                         if (!res.ok || !data.url) throw new Error(data.error || 'No stream');
-                        setSelectedStream({
-                          title: channel.title,
-                          url: data.url,
-                          externalUrl: data.url,
-                          isIframe: !!data.isIframe
-                        });
+                        const alternatives: Stream[] = Array.isArray(data.streams)
+                          ? data.streams.map((stream: Stream, index: number) => ({
+                              ...stream,
+                              title: stream.title || stream.name || `${channel.title} · Source ${index + 1}`,
+                              url: stream.url || stream.externalUrl,
+                              externalUrl: stream.externalUrl || stream.url
+                            }))
+                          : [{
+                              title: channel.title,
+                              url: data.url,
+                              externalUrl: data.url,
+                              isIframe: !!data.isIframe
+                            }];
+                        setStreams(alternatives);
+                        setSelectedStream(alternatives[0]);
                         setPlayerOpen(true);
                       } catch (err) {
                         console.error(`${channel.source} channel failed:`, err);
