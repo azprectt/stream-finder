@@ -67,7 +67,7 @@ interface LiveChannel {
   country?: string;
   language?: string;
   languages?: string[];
-  source?: 'pengu' | 'highfly' | 'free-tv' | 'iptv-org';
+  source?: 'pengu' | 'highfly' | 'flixnest' | 'free-tv' | 'iptv-org';
   catalogType?: string;
 }
 
@@ -410,11 +410,11 @@ useEffect(() => {
             country?: string;
             language?: string;
             languages?: string[];
-            source?: 'pengu' | 'highfly';
+            source?: 'pengu' | 'highfly' | 'flixnest';
             catalogType?: string;
           }) => ({
             title: ch.title,
-            url: `${ch.source === 'highfly' ? 'highfly-tv' : 'pengu-tv'}:${ch.id}`,
+            url: `${ch.source === 'highfly' ? 'highfly-tv' : ch.source === 'flixnest' ? 'flixnest-tv' : 'pengu-tv'}:${ch.id}`,
             id: ch.id,
             catalogType: ch.catalogType || 'tv',
             image: ch.image,
@@ -493,7 +493,7 @@ useEffect(() => {
 
     // Use IPTV-org's canonical channel name whenever its metadata matches.
     const metadataMatchedChannels = allChannels.map(channel => {
-      if (channel.source === 'highfly') return channel;
+      if (channel.source === 'highfly' || channel.source === 'flixnest') return channel;
 
       const metadata = (channel.tvgId
         ? metadataById.get(channel.tvgId.toLowerCase())
@@ -506,7 +506,7 @@ useEffect(() => {
 
     const languageFilteredChannels = metadataMatchedChannels.filter(channel => {
       // Sports event catalogs do not carry IPTV-org broadcast language metadata.
-      if (channel.source === 'highfly') return true;
+      if (channel.source === 'highfly' || channel.source === 'flixnest') return true;
 
       const metadata = (channel.tvgId
         ? metadataById.get(channel.tvgId.toLowerCase())
@@ -1152,7 +1152,7 @@ useEffect(() => {
 
   if (!title.includes(tvSearchQuery.trim().toLowerCase())) return false;
 
-  if (channel.source !== 'highfly' && isEventChannel(channel.title)) {
+  if (channel.source !== 'highfly' && channel.source !== 'flixnest' && isEventChannel(channel.title)) {
     const programme = channel.tvgId
       ? epgPrograms[channel.tvgId]
       : undefined;
@@ -1184,7 +1184,7 @@ useEffect(() => {
                   key={idx}
                   onClick={async () => {
                     setTvError('');
-                    if ((channel.source === 'pengu' || channel.source === 'highfly') && channel.id) {
+                    if ((channel.source === 'pengu' || channel.source === 'highfly' || channel.source === 'flixnest') && channel.id) {
                       try {
                         const res = await fetch(
                           `/api/tv/stream?id=${encodeURIComponent(channel.id)}&source=${channel.source}&type=${encodeURIComponent(channel.catalogType || 'tv')}`
