@@ -991,7 +991,7 @@ useEffect(() => {
             season={Number(season) || 1}
             episode={Number(episode) || 1}
             onPlay={(stream) => {
-              setSelectedStream(stream);
+              setSelectedStream(stream as Stream);
               setPlayerOpen(true);
             }}
           />
