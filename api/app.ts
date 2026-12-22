@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { resolveMedia, ResolveError } from './resolve';
-import { tvCatalogIds, metasToChannels, pickStream, isBlockedUrl } from './pengu';
+import { tvCatalogIds, addonCatalogEntries, metasToChannels, pickStream, isBlockedUrl } from './pengu';
 
 interface StreamResponse {
   success: boolean;
@@ -124,27 +124,41 @@ export function createApp() {
       return c.json({ programmes: {} }, 502);
     }
   });
-  // Load channel/event catalogs from the configured live TV addons.
+  // Pengu uses its normal TV catalogs. Highfly is more permissive:
+  // try every catalog type and do not discard catalogs marked as requiring extras.
   const loadTvAddonChannels = async (base: string | null, provider: 'pengu' | 'highfly') => {
     if (!base) return [];
     try {
       const manifestRes = await fetch(`${base}/manifest.json`, { signal: AbortSignal.timeout(10000) });
       if (!manifestRes.ok) return [];
 
-      const catalogIds = tvCatalogIds(await manifestRes.json());
+      const manifest = await manifestRes.json();
+      const catalogEntries = provider === 'highfly'
+        ? addonCatalogEntries(manifest)
+        : tvCatalogIds(manifest).map((id) => ({ type: 'tv', id }));
+
       const catalogs = await Promise.all(
-        catalogIds.map((id) =>
-          fetch(`${base}/catalog/tv/${encodeURIComponent(id)}.json`, { signal: AbortSignal.timeout(10000) })
+        catalogEntries.map(({ type, id }) =>
+          fetch(`${base}/catalog/${encodeURIComponent(type)}/${encodeURIComponent(id)}.json`, {
+            signal: AbortSignal.timeout(10000)
+          })
             .then((response) => response.ok ? response.json() : null)
             .catch(() => null)
         )
       );
 
-      const seen = new Set<string>();
-      return catalogs
-        .flatMap((data) => metasToChannels(data))
-        .filter((channel) => !seen.has(channel.id) && !!seen.add(channel.id))
-        .map((channel) => ({ ...channel, source: provider }));
+      const channels = catalogEntries.flatMap((entry, index) =>
+        metasToChannels(catalogs[index], entry.type)
+      );
+
+      // Preserve all Highfly catalog entries; Pengu keeps its existing ID deduplication.
+      const result = provider === 'highfly'
+        ? channels
+        : channels.filter((channel, index, all) =>
+            all.findIndex((item) => item.id === channel.id) === index
+          );
+
+      return result.map((channel) => ({ ...channel, source: provider }));
     } catch (err) {
       console.warn(`${provider} TV catalog request failed:`, err);
       return [];
@@ -161,11 +175,15 @@ export function createApp() {
     return c.json({ channels, success });
   });
 
-  // Resolve a channel/event through the addon that supplied its catalog entry.
+  // Resolve a channel/event through its original addon catalog type.
   app.get('/api/tv/stream', async (c) => {
     const id = c.req.query('id');
     const source = c.req.query('source') || 'pengu';
-    if (!id || !/^[^\s/?#\\]{1,200}$/.test(id)) return c.json({ error: 'Invalid channel id' }, 400);
+    const requestedType = c.req.query('type') || 'tv';
+    const catalogType = /^[a-z0-9_-]{1,40}$/i.test(requestedType) ? requestedType : null;
+    if (!id || !/^[^\s/?#\\]{1,200}$/.test(id) || !catalogType) {
+      return c.json({ error: 'Invalid channel id or catalog type' }, 400);
+    }
 
     const base = source === 'highfly'
       ? highflyBase()
@@ -175,7 +193,7 @@ export function createApp() {
     if (!base) return c.json({ error: 'Unknown or unconfigured TV source' }, 400);
 
     try {
-      const res = await fetch(`${base}/stream/tv/${encodeURIComponent(id)}.json`, {
+      const res = await fetch(`${base}/stream/${encodeURIComponent(catalogType)}/${encodeURIComponent(id)}.json`, {
         signal: AbortSignal.timeout(15000)
       });
       if (!res.ok) return c.json({ error: 'No stream for that channel' }, 404);
