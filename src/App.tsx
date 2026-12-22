@@ -1133,7 +1133,7 @@ useEffect(() => {
                 {tvError && <p style={{ color: 'var(--error)', textAlign: 'center', margin: '0 0 12px' }}>{tvError}</p>}
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '12px' }}>
                   {liveChannels
-                    .filter((channel, idx, arr) => {
+                    .filter(channel => {
   const title = channel.title.toLowerCase();
 
   if (!title.includes(tvSearchQuery.trim().toLowerCase())) return false;
