@@ -67,7 +67,7 @@ interface LiveChannel {
   country?: string;
   language?: string;
   languages?: string[];
-  source?: 'pengu' | 'free-tv' | 'iptv-org';
+  source?: 'pengu' | 'highfly' | 'free-tv' | 'iptv-org';
 }
 
 interface EpgProgram {
@@ -405,17 +405,21 @@ useEffect(() => {
         ? (penguResult.value.channels || []).map((ch: {
             id: string;
             title: string;
+            image?: string;
             country?: string;
             language?: string;
             languages?: string[];
+            source?: 'pengu' | 'highfly';
           }) => ({
             title: ch.title,
-            url: `pengu-tv:${ch.id}`,
+            url: `${ch.source === 'highfly' ? 'highfly-tv' : 'pengu-tv'}:${ch.id}`,
             id: ch.id,
+            image: ch.image,
             country: ch.country,
             language: ch.language,
             languages: ch.languages,
-            source: 'pengu'
+            group: ch.source === 'highfly' ? 'Sports' : undefined,
+            source: ch.source || 'pengu'
           }))
         : [];
 
@@ -486,6 +490,8 @@ useEffect(() => {
 
     // Use IPTV-org's canonical channel name whenever its metadata matches.
     const metadataMatchedChannels = allChannels.map(channel => {
+      if (channel.source === 'highfly') return channel;
+
       const metadata = (channel.tvgId
         ? metadataById.get(channel.tvgId.toLowerCase())
         : undefined) || metadataByName.get(normalizeChannelName(channel.title));
@@ -496,6 +502,9 @@ useEffect(() => {
     });
 
     const languageFilteredChannels = metadataMatchedChannels.filter(channel => {
+      // Sports event catalogs do not carry IPTV-org broadcast language metadata.
+      if (channel.source === 'highfly') return true;
+
       const metadata = (channel.tvgId
         ? metadataById.get(channel.tvgId.toLowerCase())
         : undefined) || metadataByName.get(normalizeChannelName(channel.title));
@@ -1138,7 +1147,7 @@ useEffect(() => {
 
   if (!title.includes(tvSearchQuery.trim().toLowerCase())) return false;
 
-  if (isEventChannel(channel.title)) {
+  if (channel.source !== 'highfly' && isEventChannel(channel.title)) {
     const programme = channel.tvgId
       ? epgPrograms[channel.tvgId]
       : undefined;
@@ -1170,9 +1179,11 @@ useEffect(() => {
                   key={idx}
                   onClick={async () => {
                     setTvError('');
-                    if (channel.source === 'pengu' && channel.id) {
+                    if ((channel.source === 'pengu' || channel.source === 'highfly') && channel.id) {
                       try {
-                        const res = await fetch(`/api/tv/stream?id=${encodeURIComponent(channel.id)}`);
+                        const res = await fetch(
+                          `/api/tv/stream?id=${encodeURIComponent(channel.id)}&source=${channel.source}`
+                        );
                         const data = await res.json();
                         if (!res.ok || !data.url) throw new Error(data.error || 'No stream');
                         setSelectedStream({
@@ -1183,7 +1194,7 @@ useEffect(() => {
                         });
                         setPlayerOpen(true);
                       } catch (err) {
-                        console.error('Pengu channel failed:', err);
+                        console.error(`${channel.source} channel failed:`, err);
                         setTvError(`Couldn't load "${channel.title}" right now. Try another channel.`);
                       }
                       return;
