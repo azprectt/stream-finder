@@ -77,7 +77,11 @@ export async function toTmdbId(id: string | number, mediaType: MediaType): Promi
   const value = String(id).trim();
   if (!/^tt\d+$/.test(value)) return value;
 
-  const key = process.env.TMDB_API_KEY;
+  // Vyla's SDK uses this same built-in TMDB fallback when no custom key is set.
+  // Keep the fallback scoped to TV so the existing movie path is unchanged.
+  const key = process.env.TMDB_API_KEY || (
+    mediaType === 'series' ? '45dbdd5e714da212424bda0336167447' : undefined
+  );
   if (!key) return value;
 
   try {
