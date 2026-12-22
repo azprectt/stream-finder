@@ -25,6 +25,7 @@ export function createApp() {
   const penguBase = () => manifestBase(process.env.MANIFEST_URL_1);
   const cncverseBase = () => manifestBase(process.env.MANIFEST_URL_2);
   const highflyBase = () => manifestBase(process.env.MANIFEST_URL_5);
+  const flixnestBase = () => manifestBase(process.env.MANIFEST_URL_6);
   // Current TV programme guide
   let epgCache: {
     data: Record<string, { title: string; start: number; stop: number }>;
@@ -126,14 +127,14 @@ export function createApp() {
   });
   // Pengu uses its normal TV catalogs. Highfly is more permissive:
   // try every catalog type and do not discard catalogs marked as requiring extras.
-  const loadTvAddonChannels = async (base: string | null, provider: 'pengu' | 'highfly') => {
+  const loadTvAddonChannels = async (base: string | null, provider: 'pengu' | 'highfly' | 'flixnest') => {
     if (!base) return [];
     try {
       const manifestRes = await fetch(`${base}/manifest.json`, { signal: AbortSignal.timeout(10000) });
       if (!manifestRes.ok) return [];
 
       const manifest = await manifestRes.json();
-      const catalogEntries = provider === 'highfly'
+      const catalogEntries = provider !== 'pengu'
         ? addonCatalogEntries(manifest)
         : tvCatalogIds(manifest).map((id) => ({ type: 'tv', id }));
 
@@ -152,7 +153,7 @@ export function createApp() {
       );
 
       // Preserve all Highfly catalog entries; Pengu keeps its existing ID deduplication.
-      const result = provider === 'highfly'
+      const result = provider !== 'pengu'
         ? channels
         : channels.filter((channel, index, all) =>
             all.findIndex((item) => item.id === channel.id) === index
@@ -166,12 +167,13 @@ export function createApp() {
   };
 
   app.get('/api/tv/channels', async (c) => {
-    const [penguChannels, highflyChannels] = await Promise.all([
+    const [penguChannels, highflyChannels, flixnestChannels] = await Promise.all([
       loadTvAddonChannels(penguBase(), 'pengu'),
-      loadTvAddonChannels(highflyBase(), 'highfly')
+      loadTvAddonChannels(highflyBase(), 'highfly'),
+      loadTvAddonChannels(flixnestBase(), 'flixnest')
     ]);
-    const channels = [...penguChannels, ...highflyChannels];
-    const success = Boolean(penguBase() || highflyBase());
+    const channels = [...penguChannels, ...highflyChannels, ...flixnestChannels];
+    const success = Boolean(penguBase() || highflyBase() || flixnestBase());
     return c.json({ channels, success });
   });
 
@@ -187,9 +189,11 @@ export function createApp() {
 
     const base = source === 'highfly'
       ? highflyBase()
-      : source === 'pengu'
-        ? penguBase()
-        : null;
+      : source === 'flixnest'
+        ? flixnestBase()
+        : source === 'pengu'
+          ? penguBase()
+          : null;
     if (!base) return c.json({ error: 'Unknown or unconfigured TV source' }, 400);
 
     try {
@@ -224,7 +228,8 @@ export function createApp() {
       sources: [
         ...(penguBase() ? ['Pengu'] : []),
         ...(cncverseBase() ? ['CNCVerse'] : []),
-        ...(highflyBase() ? ['Highfly Sports'] : [])
+        ...(highflyBase() ? ['Highfly Sports'] : []),
+        ...(flixnestBase() ? ['FlixNest'] : [])
       ],
       success: true
     });
