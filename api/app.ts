@@ -24,6 +24,7 @@ export function createApp() {
   // This manifest-backed stream lookup is kept separate from Vyla SDK configuration.
   const penguBase = () => manifestBase(process.env.MANIFEST_URL_1);
   const cncverseBase = () => manifestBase(process.env.MANIFEST_URL_2);
+  const highflyBase = () => manifestBase(process.env.MANIFEST_URL_5);
   // Current TV programme guide
   let epgCache: {
     data: Record<string, { title: string; start: number; stop: number }>;
@@ -184,7 +185,11 @@ export function createApp() {
   app.get('/api/streams/manifest', (c) => {
     return c.json({
       urls: [],
-      sources: ['Pengu', 'CNCVerse'],
+      sources: [
+        ...(penguBase() ? ['Pengu'] : []),
+        ...(cncverseBase() ? ['CNCVerse'] : []),
+        ...(highflyBase() ? ['Highfly'] : [])
+      ],
       success: true
     });
   });
@@ -252,7 +257,8 @@ export function createApp() {
 
       const manifestSources = [
         { name: 'Pengu', baseUrl: penguBase() },
-        { name: 'CNCVerse', baseUrl: cncverseBase() }
+        { name: 'CNCVerse', baseUrl: cncverseBase() },
+        { name: 'Highfly', baseUrl: highflyBase() }
       ].filter((source): source is { name: string; baseUrl: string } => Boolean(source.baseUrl));
 
       const manifestId = manifestImdbId || id;
